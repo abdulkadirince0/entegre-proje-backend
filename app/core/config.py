@@ -36,7 +36,7 @@ class Settings(BaseModel):
     OPENROUTER_API_KEYS: List[str] = Field(default_factory=lambda: _parse_keys("OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"))
 
     # Tercih Edilen Model Havuzları (Öncelik Sırasıyla)
-    GEMINI_MODELS: List[str] = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"]
+    GEMINI_MODELS: List[str] = ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"]
     GROQ_MODELS: List[str] = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
     OPENROUTER_MODELS: List[str] = ["google/gemini-2.0-flash-exp:free", "meta-llama/llama-3.3-70b-instruct:free"]
 
