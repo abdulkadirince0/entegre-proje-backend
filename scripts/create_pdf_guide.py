@@ -440,7 +440,18 @@ def build_pdf(filename="OMER_FRONTEND_ENTEGRASYON_KILAVUZU.pdf"):
     story.append(t_chat)
     story.append(Spacer(1, 8))
 
-    story.append(Paragraph("C. Dönen Yanıt Formatı ve Hafıza Döngüsü", h2_style))
+    story.append(Paragraph("C. Dönen Yanıt Formatı ve Otomatik Supabase Senkronizasyonu", h2_style))
+    story.append(Paragraph(
+        "<b>Backend Otomatik Senkronizasyonu:</b> Artık frontend tarafının Supabase ile tek tek uğraşmasına gerek kalmadı! "
+        "Backend cevap dönmeden önce şu işlemleri kendisi otomatik yapar:<br/>"
+        "1. İstekte <code>chat_id</code> varsa ve <code>summary</code> boşsa, Supabase'den en güncel hafızayı kendisi çeker.<br/>"
+        "2. Kullanıcının mesajını anında <code>messages</code> tablosuna (role: 'user') yazar.<br/>"
+        "3. AI cevabını üretip <code>messages</code> tablosuna (role: 'assistant') yazar.<br/>"
+        "4. <code>chats</code> tablosundaki <code>summary</code> hafıza alanını günceller.<br/>"
+        "5. Harcanan token, model ve süreyi <code>ai_request_logs</code> tablosuna loglar.",
+        body_style
+    ))
+    story.append(Spacer(1, 4))
     chat_res = (
         "{\n"
         "  \"success\": true,\n"

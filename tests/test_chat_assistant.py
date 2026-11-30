@@ -143,6 +143,59 @@ def test_providers_status_endpoint():
     print("✓ test_providers_status_endpoint başarılı.")
 
 
+async def test_supabase_automatic_sync():
+    """Backend'in cevap dönmeden önce Supabase ile mesaj, summary ve logları senkronize ettiğini test et."""
+    from app.modules.chat.service import ChatService
+    from app.modules.chat.supabase_service import SupabaseService
+
+    saved_messages = []
+    updated_summaries = {}
+    logged_metrics = []
+
+    async def mock_get_chat(chat_id):
+        return {"id": chat_id, "summary": "Supabase hafızasındaki eski özet"}
+
+    async def mock_save_message(chat_id, role, content):
+        saved_messages.append({"chat_id": chat_id, "role": role, "content": content})
+        return True
+
+    async def mock_update_summary(chat_id, summary):
+        updated_summaries[chat_id] = summary
+        return True
+
+    async def mock_log_ai(chat_id, metrics):
+        logged_metrics.append({"chat_id": chat_id, "provider": metrics.provider})
+        return True
+
+    with patch.object(SupabaseService, "is_configured", return_value=True), \
+         patch.object(SupabaseService, "get_chat", side_effect=mock_get_chat), \
+         patch.object(SupabaseService, "save_message", side_effect=mock_save_message), \
+         patch.object(SupabaseService, "update_chat_summary", side_effect=mock_update_summary), \
+         patch.object(SupabaseService, "log_ai_request", side_effect=mock_log_ai):
+
+        req = ChatMessageRequest(
+            message="Kargom hasarlı geldi",
+            summary="",  # Boş gönderildi, Supabase'den otomatik çekilmeli!
+            chat_id="chat-uuid-123"
+        )
+        res = await ChatService.handle_message(req)
+
+        assert res.success is True
+        assert res.chat_id == "chat-uuid-123"
+        # 1. Kullanıcı ve Asistan mesajlarının ikisi de Supabase'e kaydedildi mi?
+        assert len(saved_messages) == 2
+        assert saved_messages[0]["role"] == "user"
+        assert saved_messages[0]["content"] == "Kargom hasarlı geldi"
+        assert saved_messages[1]["role"] == "assistant"
+        # 2. Güncellenmiş summary Supabase'e yazıldı mı?
+        assert "chat-uuid-123" in updated_summaries
+        # 3. AI istek telemetrisi loglandı mı?
+        assert len(logged_metrics) == 1
+        assert logged_metrics[0]["chat_id"] == "chat-uuid-123"
+
+    print("✓ test_supabase_automatic_sync başarılı (Otomatik summary çekme, mesaj kaydı ve loglama doğrulandı).")
+
+
 async def run_all_chat_tests():
     print("=" * 55)
     print("HAKKIM VAR AI ASİSTANI VE ÇOKLU SAĞLAYICI TESTLERİ")
@@ -153,8 +206,9 @@ async def run_all_chat_tests():
     await test_director_provider_fallback()
     await test_chat_message_endpoint()
     test_providers_status_endpoint()
+    await test_supabase_automatic_sync()
     print("=" * 55)
-    print("🎉 TÜM CHAT VE YÖNETMEN TESTLERİ BAŞARIYLA GEÇTİ!")
+    print("🎉 TÜM CHAT, YÖNETMEN VE SUPABASE TESTLERİ BAŞARIYLA GEÇTİ!")
     print("=" * 55)
 
 
