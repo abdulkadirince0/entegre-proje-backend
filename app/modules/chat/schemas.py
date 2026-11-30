@@ -19,27 +19,33 @@ class ChatMessageRequest(BaseModel):
     """Kullanıcıdan gelen mesaj ve sohbet geçmişi özeti."""
     message: str = Field(
         ...,
-        examples=["Satın aldığım telefon 3 gün sonra arızalandı, satıcı iade almıyor. Haklarım neler?"],
         description="Kullanıcının gönderdiği son soru veya mesaj"
     )
     summary: Optional[str] = Field(
         "",
-        examples=["Kullanıcı 15 Kasım'da faturalı bir telefon almış, 3. gün ekran açılmamış."],
-        description="Önceki sohbet geçmişinin özeti (hafıza). İlk mesajda boş olabilir."
-    )
-    image_base64: Optional[str] = Field(
-        None,
-        description="Görsel analiz için base64 formatında resim (fatura, arızalı ürün fotoğrafı vb.)"
-    )
-    image_url: Optional[str] = Field(
-        None,
-        description="Alternatif olarak görselin internet URL'si"
+        description="Önceki sohbet geçmişinin özeti (hafıza). chat_id gönderilirse Supabase'den otomatik çekilir, boş bırakabilirsiniz."
     )
     chat_id: Optional[str] = Field(
         None,
-        examples=["a1b2c3d4-e5f6-7890-abcd-ef1234567890"],
-        description="Supabase chats tablosundaki sohbet ID'si (opsiyonel)"
+        description="Supabase chats tablosundaki sohbet ID'si (Yeni sohbette null bırakılır, sonraki mesajlarda dönen ID verilir)"
     )
+    image_base64: Optional[str] = Field(
+        None,
+        description="İsteğe bağlı görsel analizi (Şu anlık boş bırakabilirsiniz)"
+    )
+    image_url: Optional[str] = Field(
+        None,
+        description="İsteğe bağlı görsel URL (Şu anlık boş bırakabilirsiniz)"
+    )
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "message": "Satın aldığım telefon 3 gün sonra arızalandı, satıcı iade almıyor. Haklarım neler?",
+                "chat_id": None
+            }
+        }
+    }
 
 
 class ChatMessageResponse(BaseModel):
