@@ -12,7 +12,7 @@ from app.modules.chat.providers.base import (
 
 
 class GeminiProvider:
-    BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    BASE_URL = "https://generativelanguage.googleapis.com/v1/models"
 
     @classmethod
     async def generate(
