@@ -19,10 +19,11 @@ router = APIRouter(
     response_model=ChatMessageResponse,
     summary="Hakkım Var Asistanına Mesaj Gönder (POST)",
     description=(
-        "Kullanıcının yazdığı soruyu (`message`) ve varsa önceki sohbet özetini (`summary`) alır. "
+        "Kullanıcının mesajını (`message`) alır. Devam eden sohbetlerde önceki hafıza, "
+        "`chat_id` ile Supabase'den alınır; istemcinin `summary` göndermesi gerekmez. "
         "Yönetmen (Director) mekanizması ile sırasıyla **Gemini -> Groq -> OpenRouter** sağlayıcılarını "
         "ve tanımlı anahtar havuzlarını dener. Kota aşımı durumunda otomatik olarak sonraki anahtara ve modele geçer. "
-        "Yanıtta asistanın hukuki rehberliği, güncellenmiş hafıza özeti (`summary`) ve kullanılan model/token telemetrisi döner."
+        "Yanıtta asistanın hukuki rehberliği, güncellenmiş hafıza özeti ve kullanılan model/token telemetrisi döner."
     ),
     responses={
         200: {
@@ -43,7 +44,7 @@ async def send_chat_message(request: ChatMessageRequest):
             content={
                 "success": False,
                 "response": "Şu anda tüm yapay zeka sağlayıcılarımızın kotası dolu veya geçici bir kesinti yaşanıyor. Lütfen az sonra tekrar deneyiniz.",
-                "summary": request.summary or "",
+                "summary": "",
                 "chat_id": request.chat_id,
                 "metrics": {
                     "provider": "none",

@@ -17,16 +17,15 @@ class ChatService:
     async def handle_message(cls, request: ChatMessageRequest) -> ChatMessageResponse:
         """Kullanıcı mesajını alır, Supabase ile senkronize eder ve AI yanıtını üretir."""
         message = request.message.strip()
-        summary = (request.summary or "").strip()
         chat_id = request.chat_id
+        summary = ""
 
         # 1. Supabase Giriş Senkronizasyonu
         if SupabaseService.is_configured():
             if chat_id:
-                # chat_id varsa ve summary boşsa Supabase'deki güncel hafızayı çek
                 chat_record = await SupabaseService.get_chat(chat_id)
-                if chat_record and not summary:
-                    summary = chat_record.get("summary", "")
+                if chat_record:
+                    summary = chat_record.get("summary") or ""
             else:
                 # chat_id yoksa yeni sohbet oluştur
                 title = message[:50] + ("..." if len(message) > 50 else "")

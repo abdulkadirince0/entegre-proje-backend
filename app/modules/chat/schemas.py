@@ -16,14 +16,11 @@ class AIExecutionMetrics(BaseModel):
 
 
 class ChatMessageRequest(BaseModel):
-    """Kullanıcıdan gelen mesaj ve sohbet geçmişi özeti."""
+    """Kullanıcıdan gelen mesaj ve isteğe bağlı sohbet kimliği."""
     message: str = Field(
         ...,
-        description="Kullanıcının gönderdiği son soru veya mesaj"
-    )
-    summary: Optional[str] = Field(
-        "",
-        description="Önceki sohbet geçmişinin özeti (hafıza). chat_id gönderilirse Supabase'den otomatik çekilir, boş bırakabilirsiniz."
+        description="Kullanıcının gönderdiği son soru veya mesaj",
+        examples=["Satın aldığım telefon 3 gün sonra arızalandı, satıcı iade almıyor. Haklarım neler?"]
     )
     chat_id: Optional[str] = Field(
         None,
@@ -38,21 +35,12 @@ class ChatMessageRequest(BaseModel):
         description="İsteğe bağlı görsel URL (Şu anlık boş bırakabilirsiniz)"
     )
 
-    model_config = {
-        "json_schema_extra": {
-            "example": {
-                "message": "Satın aldığım telefon 3 gün sonra arızalandı, satıcı iade almıyor. Haklarım neler?",
-                "chat_id": None
-            }
-        }
-    }
-
 
 class ChatMessageResponse(BaseModel):
     """Hakkım Var asistanının kullanıcıya yanıtı ve güncellenmiş hafıza."""
     success: bool = Field(True, description="İşlem başarılı mı?")
     response: str = Field(..., description="Kullanıcıya gösterilecek asistan yanıtı")
-    summary: str = Field(..., description="Güncellenmiş sohbet özeti (Bir sonraki istekte hafıza olarak gönderilecek)")
+    summary: str = Field(..., description="Güncellenmiş sohbet özeti (backend tarafından Supabase'de saklanır)")
     metrics: AIExecutionMetrics = Field(..., description="İstek telemetri ve token metrikleri")
     chat_id: Optional[str] = Field(None, description="İlgili sohbet ID")
 
