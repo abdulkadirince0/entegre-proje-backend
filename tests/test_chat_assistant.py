@@ -196,6 +196,82 @@ async def test_supabase_automatic_sync():
     print("✓ test_supabase_automatic_sync başarılı (Otomatik summary çekme, mesaj kaydı ve loglama doğrulandı).")
 
 
+async def test_per_chat_sequence_generation():
+    """Her sohbet için sequence değerinin ayrı ayrı 1'den başladığını doğrula."""
+    from app.modules.chat.supabase_service import SupabaseService
+
+    posted_payloads = []
+    chat_store = {}
+
+    class MockResp:
+        def __init__(self, status_code, data):
+            self.status_code = status_code
+            self._data = data
+            self.text = json.dumps(data)
+
+        def json(self):
+            return self._data
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def get(self, url, headers=None):
+            chat_id = url.split("chat_id=eq.")[1].split("&")[0]
+            seq_list = chat_store.get(chat_id, [])
+            if seq_list:
+                return MockResp(200, [{"sequence": max(seq_list)}])
+            return MockResp(200, [])
+
+        async def post(self, url, json=None, headers=None):
+            posted_payloads.append(json)
+            chat_id = json["chat_id"]
+            chat_store.setdefault(chat_id, []).append(json["sequence"])
+            return MockResp(201, [json])
+
+    with patch("app.modules.chat.supabase_service.settings.SUPABASE_URL", "https://example.supabase.co"), \
+         patch("app.modules.chat.supabase_service.settings.SUPABASE_KEY", "test-key"), \
+         patch("app.modules.chat.supabase_service.httpx.AsyncClient", MockClient):
+        assert await SupabaseService.save_message("chat-a", "user", "İlk mesaj") is True
+        assert await SupabaseService.save_message("chat-a", "assistant", "İlk yanıt") is True
+        assert await SupabaseService.save_message("chat-b", "user", "Farklı sohbet mesajı") is True
+
+    assert [p["sequence"] for p in posted_payloads] == [1, 2, 1]
+    print("✓ test_per_chat_sequence_generation başarılı (Her chat için sequence 1'den başladı).")
+
+
+async def test_director_dynamic_gemini_discovery():
+    """Sabit Gemini modelleri 404 verirse dinamik model keşfinin devreye girdiğini doğrula."""
+    from app.modules.chat.providers.base import ProviderAPIError
+
+    director = AIDirector()
+    director.key_pools["gemini"] = ["AQ.test_key"]
+    director.models_map["gemini"] = ["retired-model"]
+
+    async def mock_generate(api_key, model, **kwargs):
+        if model == "retired-model":
+            raise ProviderAPIError("Model not found", provider="gemini", model=model, status_code=404)
+        return ProviderResult(
+            response_text="Keşfedilen model yanıt verdi.",
+            summary_text="Özet.",
+            provider="gemini",
+            model=model,
+        )
+
+    with patch("app.modules.chat.providers.director.GeminiProvider.generate", side_effect=mock_generate), \
+         patch("app.modules.chat.providers.director.GeminiProvider.discover_models", new=AsyncMock(return_value=["gemini-2.5-flash"])):
+        result, metrics = await director.execute_chat(message="Test")
+        assert result.model == "gemini-2.5-flash"
+        assert metrics.status == "success"
+    print("✓ test_director_dynamic_gemini_discovery başarılı (404 sonrası aktif model keşfedildi).")
+
+
 async def run_all_chat_tests():
     print("=" * 55)
     print("HAKKIM VAR AI ASİSTANI VE ÇOKLU SAĞLAYICI TESTLERİ")
@@ -207,6 +283,8 @@ async def run_all_chat_tests():
     await test_chat_message_endpoint()
     test_providers_status_endpoint()
     await test_supabase_automatic_sync()
+    await test_per_chat_sequence_generation()
+    await test_director_dynamic_gemini_discovery()
     print("=" * 55)
     print("🎉 TÜM CHAT, YÖNETMEN VE SUPABASE TESTLERİ BAŞARIYLA GEÇTİ!")
     print("=" * 55)

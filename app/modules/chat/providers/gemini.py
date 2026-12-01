@@ -12,7 +12,41 @@ from app.modules.chat.providers.base import (
 
 
 class GeminiProvider:
-    BASE_URL = "https://generativelanguage.googleapis.com/v1/models"
+    BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    @classmethod
+    def _build_headers(cls, api_key: str) -> Dict[str, str]:
+        return {
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        }
+
+    @classmethod
+    async def discover_models(cls, api_key: str, timeout_seconds: float = 8.0) -> list[str]:
+        """Anahtarın erişebildiği aktif generateContent modellerini dinamik listeler."""
+        try:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                resp = await client.get(
+                    f"{cls.BASE_URL}?pageSize=50",
+                    headers={"x-goog-api-key": api_key},
+                )
+            if resp.status_code != 200:
+                return []
+            models = resp.json().get("models", [])
+            candidates = []
+            for m in models:
+                methods = m.get("supportedGenerationMethods", [])
+                name = m.get("name", "")
+                if "generateContent" in methods and name.startswith("models/gemini"):
+                    short_name = name.replace("models/", "", 1)
+                    if "tts" in short_name or "live" in short_name or "image" in short_name:
+                        continue
+                    candidates.append(short_name)
+            # Flash ve lite modelleri önceliklendir
+            candidates.sort(key=lambda x: (0 if "flash" in x else 1, x))
+            return candidates
+        except Exception:
+            return []
 
     @classmethod
     async def generate(
@@ -26,7 +60,8 @@ class GeminiProvider:
         timeout_seconds: float = 20.0,
     ) -> ProviderResult:
         start_time = time.perf_counter()
-        endpoint = f"{cls.BASE_URL}/{model}:generateContent?key={api_key}"
+        endpoint = f"{cls.BASE_URL}/{model}:generateContent"
+        headers = cls._build_headers(api_key)
 
         # Parçaları hazırla
         parts = []
@@ -75,7 +110,7 @@ class GeminiProvider:
 
         async with httpx.AsyncClient(timeout=timeout_seconds) as client:
             try:
-                response = await client.post(endpoint, json=payload)
+                response = await client.post(endpoint, json=payload, headers=headers)
             except httpx.TimeoutException as exc:
                 raise ProviderAPIError(f"Gemini zaman aşımı: {str(exc)}", provider="gemini", model=model, status_code=504)
             except httpx.RequestError as exc:

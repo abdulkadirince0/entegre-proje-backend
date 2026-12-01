@@ -179,6 +179,56 @@ class AIDirector:
                         logger.error(f"[Yönetmen Beklenmeyen Hata] {provider_name}: {str(unk_err)}")
                         continue
 
+            # Gemini modellerinin tamamı 404 (bulunamadı) verdiyse anahtarın gerçekte izin verdiği modelleri keşfet
+            if provider_name == "gemini" and last_error_type == "api_error_404":
+                discovered_tried = set(models)
+                for k_step in range(total_keys):
+                    current_idx = (start_key_idx + k_step) % total_keys
+                    api_key = keys[current_idx]
+                    discovered_models = await GeminiProvider.discover_models(api_key)
+                    for d_model in discovered_models:
+                        if d_model in discovered_tried:
+                            continue
+                        discovered_tried.add(d_model)
+                        attempts += 1
+                        try:
+                            logger.info(f"[Yönetmen Dinamik Keşif] Gemini modeli deneniyor -> {d_model}")
+                            result = await GeminiProvider.generate(
+                                api_key=api_key,
+                                model=d_model,
+                                message=message,
+                                summary=summary,
+                                image_base64=image_base64,
+                                image_url=image_url,
+                            )
+                            self.active_indices[provider_name] = current_idx
+                            total_latency = round((time.perf_counter() - total_start) * 1000, 2)
+                            metrics = AIExecutionMetrics(
+                                provider=provider_name,
+                                model=d_model,
+                                input_tokens=result.input_tokens,
+                                output_tokens=result.output_tokens,
+                                total_tokens=result.total_tokens,
+                                latency_ms=total_latency,
+                                status="success",
+                                error_type=None,
+                                attempts_count=attempts,
+                            )
+                            logger.info(f"[Yönetmen Dinamik Keşif] Başarılı yanıt alındı! (gemini - {d_model})")
+                            return result, metrics
+                        except QuotaExceededError as q_err:
+                            last_error_type = "quota_exceeded"
+                            last_exception_msg = str(q_err)
+                            break
+                        except ProviderAPIError as api_err:
+                            last_error_type = f"api_error_{api_err.status_code}"
+                            last_exception_msg = str(api_err)
+                            continue
+                        except Exception as unk_err:
+                            last_error_type = "unexpected_error"
+                            last_exception_msg = str(unk_err)
+                            continue
+
         # 2. Eğer hiçbir sağlayıcıda anahtar yoksa veya hepsi tükendiyse:
         total_latency = round((time.perf_counter() - total_start) * 1000, 2)
         

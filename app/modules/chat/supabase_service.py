@@ -106,16 +106,40 @@ class SupabaseService:
         return False
 
     @classmethod
+    async def get_next_sequence(cls, chat_id: str) -> int:
+        """İlgili sohbet için bir sonraki mesaj sıra numarasını (1'den başlayarak) döner."""
+        if not cls.is_configured() or not chat_id:
+            return 1
+
+        url = (
+            f"{cls._clean_base_url()}/messages"
+            f"?chat_id=eq.{chat_id}&select=sequence&order=sequence.desc&limit=1"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get(url, headers=cls._get_headers())
+                if res.status_code == 200:
+                    records = res.json()
+                    if records and records[0].get("sequence") is not None:
+                        return int(records[0]["sequence"]) + 1
+                    return 1
+        except Exception as e:
+            logger.error(f"Supabase get_next_sequence bağlantı hatası: {str(e)}")
+        return 1
+
+    @classmethod
     async def save_message(cls, chat_id: str, role: str, content: str) -> bool:
-        """Kullanıcı veya asistan mesajını messages tablosuna kaydeder."""
+        """Kullanıcı veya asistan mesajını sohbete özel sıra numarasıyla kaydeder."""
         if not cls.is_configured() or not chat_id:
             return False
 
+        next_sequence = await cls.get_next_sequence(chat_id)
         url = f"{cls._clean_base_url()}/messages"
         payload = {
             "chat_id": chat_id,
             "role": role,
             "content": content,
+            "sequence": next_sequence,
         }
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
