@@ -58,3 +58,45 @@ class ProviderPoolStatusResponse(BaseModel):
     """Tüm AI sağlayıcı havuzunun anlık durum raporu."""
     active_provider: str
     providers: List[ProviderStatus]
+
+
+class ChatItem(BaseModel):
+    """Supabase chats tablosundaki tekil sohbet kaydı."""
+    id: str
+    user_id: Optional[str] = None
+    title: str
+    summary: Optional[str] = ""
+    created_at: str
+    updated_at: str
+
+
+class ChatListResponse(BaseModel):
+    """Sohbet listesi yanıt modeli."""
+    success: bool = True
+    count: int
+    chats: List[ChatItem]
+
+
+class ChatMessageItem(BaseModel):
+    """Supabase messages tablosundaki tekil mesaj kaydı."""
+    id: str
+    chat_id: str
+    role: str
+    content: str
+    created_at: str
+    sequence: int
+
+
+class ChatMessagesResponse(BaseModel):
+    """Belirli bir sohbete ait mesaj geçmişi yanıt modeli."""
+    success: bool = True
+    chat_id: str
+    count: int
+    messages: List[ChatMessageItem]
+
+
+class ChatDeleteResponse(BaseModel):
+    """Sohbet silme işlemi yanıt modeli."""
+    success: bool = True
+    message: str
+    chat_id: str

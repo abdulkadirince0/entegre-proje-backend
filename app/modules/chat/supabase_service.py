@@ -1,6 +1,7 @@
 import logging
+import uuid
 import httpx
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 from app.core.config import settings
 from app.modules.chat.schemas import AIExecutionMetrics
@@ -19,6 +20,17 @@ class SupabaseService:
     def is_configured(cls) -> bool:
         """Supabase URL ve Key ayarlarının tanımlı olup olmadığını kontrol eder."""
         return bool(settings.SUPABASE_URL and settings.SUPABASE_KEY)
+
+    @staticmethod
+    def is_valid_uuid(value: Optional[str]) -> bool:
+        """Verilen string'in geçerli bir UUID olup olmadığını kontrol eder."""
+        if not value:
+            return False
+        try:
+            uuid.UUID(str(value))
+            return True
+        except ValueError:
+            return False
 
     @classmethod
     def _get_headers(cls) -> Dict[str, str]:
@@ -40,7 +52,7 @@ class SupabaseService:
     @classmethod
     async def get_chat(cls, chat_id: str) -> Optional[Dict[str, Any]]:
         """Sohbeti ID'ye göre getirir (Güncel summary'yi almak için)."""
-        if not cls.is_configured() or not chat_id:
+        if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
             return None
 
         url = f"{cls._clean_base_url()}/chats?id=eq.{chat_id}&select=*"
@@ -180,4 +192,66 @@ class SupabaseService:
                     logger.warning(f"Supabase log_ai_request hatası: {res.status_code} - {res.text}")
         except Exception as e:
             logger.error(f"Supabase log_ai_request bağlantı hatası: {str(e)}")
+        return False
+
+    @classmethod
+    async def list_chats(
+        cls,
+        user_id: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """Supabase chats tablosundaki sohbetleri güncellenme sırasına göre listeler."""
+        if not cls.is_configured():
+            return []
+
+        url = f"{cls._clean_base_url()}/chats?select=*&order=updated_at.desc&limit={limit}&offset={offset}"
+        if user_id:
+            url += f"&user_id=eq.{user_id}"
+
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get(url, headers=cls._get_headers())
+                if res.status_code == 200:
+                    return res.json()
+                logger.warning(f"Supabase list_chats hatası: {res.status_code} - {res.text}")
+        except Exception as e:
+            logger.error(f"Supabase list_chats bağlantı hatası: {str(e)}")
+        return []
+
+    @classmethod
+    async def get_chat_messages(cls, chat_id: str) -> List[Dict[str, Any]]:
+        """Belirli bir chat_id'ye ait mesajları sequence sırasına göre getirir."""
+        if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
+            return []
+
+        url = f"{cls._clean_base_url()}/messages?chat_id=eq.{chat_id}&select=*&order=sequence.asc"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get(url, headers=cls._get_headers())
+                if res.status_code == 200:
+                    return res.json()
+                logger.warning(f"Supabase get_chat_messages hatası: {res.status_code} - {res.text}")
+        except Exception as e:
+            logger.error(f"Supabase get_chat_messages bağlantı hatası: {str(e)}")
+        return []
+
+    @classmethod
+    async def delete_chat(cls, chat_id: str) -> bool:
+        """Belirli bir chat_id kaydını siler (ON DELETE CASCADE ile mesajlar da silinir)."""
+        if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
+            return False
+
+        url = f"{cls._clean_base_url()}/chats?id=eq.{chat_id}"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.delete(url, headers=cls._get_headers())
+                if res.status_code in (200, 204):
+                    if res.status_code == 200:
+                        deleted = res.json()
+                        return len(deleted) > 0
+                    return True
+                logger.warning(f"Supabase delete_chat hatası: {res.status_code} - {res.text}")
+        except Exception as e:
+            logger.error(f"Supabase delete_chat bağlantı hatası: {str(e)}")
         return False

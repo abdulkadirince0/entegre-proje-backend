@@ -10,7 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.main import app
 from app.modules.chat.prompts import HAKKIM_VAR_SYSTEM_PROMPT
 from app.modules.chat.schemas import ChatMessageRequest
-from app.modules.chat.router import send_chat_message, get_providers_status
+from app.modules.chat.router import (
+    send_chat_message,
+    get_providers_status,
+    list_chats,
+    get_chat_messages,
+    delete_chat,
+)
 from app.modules.chat.providers.base import (
     extract_and_parse_json,
     QuotaExceededError,
@@ -272,6 +278,91 @@ async def test_director_dynamic_gemini_discovery():
     print("✓ test_director_dynamic_gemini_discovery başarılı (404 sonrası aktif model keşfedildi).")
 
 
+async def test_chat_management_endpoints():
+    """GET /chats, GET /chats/{chat_id}/messages ve DELETE /chats/{chat_id} endpointlerini test et."""
+    from app.modules.chat.supabase_service import SupabaseService
+
+    sample_chat_id = "11111111-1111-1111-1111-111111111111"
+    sample_chats = [
+        {
+            "id": sample_chat_id,
+            "user_id": None,
+            "title": "Kulaklık İadesi",
+            "summary": "Kulaklık 3 günde arızalandı.",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-01T10:05:00+00:00",
+        }
+    ]
+    sample_messages = [
+        {
+            "id": "22222222-2222-2222-2222-222222222222",
+            "chat_id": sample_chat_id,
+            "role": "user",
+            "content": "Kulaklığım bozuldu.",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "sequence": 1,
+        },
+        {
+            "id": "33333333-3333-3333-3333-333333333333",
+            "chat_id": sample_chat_id,
+            "role": "assistant",
+            "content": "6502 sayılı kanun kapsamında seçimlik haklarınız vardır.",
+            "created_at": "2026-12-01T10:00:02+00:00",
+            "sequence": 2,
+        },
+    ]
+
+    with patch.object(SupabaseService, "is_configured", return_value=True), \
+         patch.object(SupabaseService, "list_chats", new=AsyncMock(return_value=sample_chats)), \
+         patch.object(SupabaseService, "get_chat", new=AsyncMock(return_value=sample_chats[0])), \
+         patch.object(SupabaseService, "get_chat_messages", new=AsyncMock(return_value=sample_messages)), \
+         patch.object(SupabaseService, "delete_chat", new=AsyncMock(return_value=True)):
+
+        # 1. Chat listesi
+        chats_res = await list_chats(user_id=None, limit=50, offset=0)
+        assert chats_res.success is True
+        assert chats_res.count == 1
+        assert chats_res.chats[0].id == sample_chat_id
+
+        # 2. Chat mesajları
+        msgs_res = await get_chat_messages(sample_chat_id)
+        assert msgs_res.success is True
+        assert msgs_res.count == 2
+        assert [m.sequence for m in msgs_res.messages] == [1, 2]
+
+        # 3. Chat silme
+        del_res = await delete_chat(sample_chat_id)
+        assert del_res.success is True
+        assert del_res.chat_id == sample_chat_id
+
+        # 4. Geçersiz UUID -> 400
+        bad_msgs = await get_chat_messages("not-a-uuid")
+        assert bad_msgs.status_code == 400
+
+    # 5. Bulunamayan chat -> 404
+    with patch.object(SupabaseService, "is_configured", return_value=True), \
+         patch.object(SupabaseService, "get_chat", new=AsyncMock(return_value=None)), \
+         patch.object(SupabaseService, "delete_chat", new=AsyncMock(return_value=False)):
+        not_found_msgs = await get_chat_messages(sample_chat_id)
+        assert not_found_msgs.status_code == 404
+        not_found_del = await delete_chat(sample_chat_id)
+        assert not_found_del.status_code == 404
+
+    # 6. Supabase kapalıyken -> 503
+    with patch.object(SupabaseService, "is_configured", return_value=False):
+        unconf_res = await list_chats(user_id=None, limit=50, offset=0)
+        assert unconf_res.status_code == 503
+
+    # 7. OpenAPI şemasında 3 yeni yolun varlığı
+    paths = app.openapi().get("paths", {})
+    assert "/api/v1/chat/chats" in paths
+    assert "/api/v1/chat/chats/{chat_id}/messages" in paths
+    assert "/api/v1/chat/chats/{chat_id}" in paths
+    assert "delete" in paths["/api/v1/chat/chats/{chat_id}"]
+
+    print("✓ test_chat_management_endpoints başarılı (Liste, mesajlar, silme, 400/404/503 ve Swagger şeması doğrulandı).")
+
+
 async def run_all_chat_tests():
     print("=" * 55)
     print("HAKKIM VAR AI ASİSTANI VE ÇOKLU SAĞLAYICI TESTLERİ")
@@ -285,6 +376,7 @@ async def run_all_chat_tests():
     await test_supabase_automatic_sync()
     await test_per_chat_sequence_generation()
     await test_director_dynamic_gemini_discovery()
+    await test_chat_management_endpoints()
     print("=" * 55)
     print("🎉 TÜM CHAT, YÖNETMEN VE SUPABASE TESTLERİ BAŞARIYLA GEÇTİ!")
     print("=" * 55)

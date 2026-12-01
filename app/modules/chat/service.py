@@ -5,6 +5,11 @@ from app.modules.chat.schemas import (
     ChatMessageRequest,
     ChatMessageResponse,
     ProviderPoolStatusResponse,
+    ChatItem,
+    ChatListResponse,
+    ChatMessageItem,
+    ChatMessagesResponse,
+    ChatDeleteResponse,
 )
 from app.modules.chat.providers.director import director
 from app.modules.chat.supabase_service import SupabaseService
@@ -90,4 +95,38 @@ class ChatService:
         return ProviderPoolStatusResponse(
             active_provider=active_p,
             providers=statuses,
+        )
+
+    @classmethod
+    async def list_chats(
+        cls,
+        user_id: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ChatListResponse:
+        """Tüm sohbetleri (isteğe bağlı olarak user_id'ye göre) listeler."""
+        raw_chats = await SupabaseService.list_chats(user_id=user_id, limit=limit, offset=offset)
+        items = [ChatItem(**row) for row in raw_chats]
+        return ChatListResponse(success=True, count=len(items), chats=items)
+
+    @classmethod
+    async def get_chat_messages(cls, chat_id: str) -> Optional[ChatMessagesResponse]:
+        """Sohbet varsa mesajlarını sıra numarasıyla döner; sohbet yoksa None döner."""
+        chat = await SupabaseService.get_chat(chat_id)
+        if not chat:
+            return None
+        raw_messages = await SupabaseService.get_chat_messages(chat_id)
+        items = [ChatMessageItem(**row) for row in raw_messages]
+        return ChatMessagesResponse(success=True, chat_id=chat_id, count=len(items), messages=items)
+
+    @classmethod
+    async def delete_chat(cls, chat_id: str) -> Optional[ChatDeleteResponse]:
+        """Belirtilen sohbeti ve bağlı mesajları siler; bulunamazsa None döner."""
+        deleted = await SupabaseService.delete_chat(chat_id)
+        if not deleted:
+            return None
+        return ChatDeleteResponse(
+            success=True,
+            message="Sohbet ve ilişkili mesajlar başarıyla silindi.",
+            chat_id=chat_id,
         )
