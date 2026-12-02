@@ -205,6 +205,9 @@ Bu modül, kullanıcıların yaşadığı ayıplı mal, cayma hakkı, garanti, i
 ### 📡 Chat API Kullanımı
 
 #### Mesaj Gönderme
+
+Metin mesajları için mevcut JSON sözleşmesi korunur:
+
 ```http
 POST /api/v1/chat/message
 Content-Type: application/json
@@ -212,10 +215,20 @@ Content-Type: application/json
 {
   "message": "Satın aldığım telefon 3 gün sonra arızalandı, satıcı iade almıyor. Ne yapabilirim?",
   "summary": "Kullanıcı 15 Kasım'da faturalı bir telefon almış.",
-  "image_base64": null,
   "chat_id": "b2c3d4e5-f6a7-..."
 }
 ```
+
+Tek görselli mesajlar `multipart/form-data` ile gönderilir. JPEG, PNG ve WebP kabul edilir; üst sınır 8 MB'dir:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/chat/message \
+  -F "message=Telefon ekranındaki hasarı inceleyebilir misin?" \
+  -F "chat_id=b2c3d4e5-f6a7-..." \
+  -F "image=@telefon-hasari.jpg;type=image/jpeg"
+```
+
+`chat_id` yerine `conversation_id` da kabul edilir. Görsel gönderildiğinde Gemini multimodal model havuzu kullanılır; metin mesajları mevcut sağlayıcı sırasını kullanmaya devam eder.
 
 #### Örnek JSON Yanıtı
 ```json
@@ -234,9 +247,12 @@ Content-Type: application/json
     "status": "success",
     "error_type": null,
     "attempts_count": 1
-  }
+  },
+  "attachments": []
 }
 ```
+
+Görselli yanıtlarda `attachments` alanı dosya kimliğini, MIME türünü, boyutunu, süreli imzalı URL'yi ve kaydedilen analiz sonucunu içerir. Eski bir sohbetin mesajları listelendiğinde bu URL Storage üzerinden yeniden üretilir; veritabanında signed URL saklanmaz.
 
 #### Sağlayıcı Havuzu Durumu
 ```http
@@ -251,6 +267,12 @@ Projedeki `supabase_schema.sql` dosyasını Supabase SQL Editöründe çalışt�
 * **`chats`**: Sohbet başlığı, kullanıcı ID'si ve `summary` (hafıza) sütunu.
 * **`messages`**: `chat_id`, `role` (user/assistant), `content`, `sequence`.
 * **`ai_request_logs`**: AI sağlayıcısı, model, harcanan tokenlar, istek süresi ve kota hata logları.
+* **`attachments`**: Mesaj ve sohbetle ilişkili görsel metadata bilgileri ile kalıcı `storage_path`.
+* **`attachment_analyses`**: Görsel için kullanılan model ve yapılandırılmış analiz sonucu.
+
+Şema özel `chat-images` Storage bucket'ını ve 8 MB/MIME sınırlarını oluşturur. Görsel işlemleri için backend'de `SUPABASE_KEY` olarak Supabase `service_role` anahtarı kullanın ve anahtarı istemciye vermeyin. Sohbet API'sinde kullanıcı bazlı yetkilendirme eklenene kadar gerçek kanıt fotoğraflarıyla herkese açık ortamda kullanmayın.
+
+Görsel analizinin varsayılan modeli `gemini-3.6-flash`. Gerekirse `GEMINI_VISION_MODELS` ortam değişkenini virgülle ayrılmış model kimlikleriyle ayarlayabilirsiniz.
 
 ---
 
@@ -258,4 +280,5 @@ Projedeki `supabase_schema.sql` dosyasını Supabase SQL Editöründe çalışt�
 ```bash
 python tests/test_product_analysis.py   # Barkod modülü testleri (6/6)
 python tests/test_chat_assistant.py      # Chat ve Yönetmen rotasyon testleri (6/6)
+python tests/test_chat_image.py          # Görsel doğrulama, yönlendirme ve kalıcı kayıt testleri
 ```

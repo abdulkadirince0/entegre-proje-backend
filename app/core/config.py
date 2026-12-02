@@ -42,6 +42,15 @@ class Settings(BaseModel):
     GROQ_MODELS: List[str] = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
     OPENROUTER_MODELS: List[str] = ["google/gemini-2.5-flash:free", "meta-llama/llama-3.3-70b-instruct:free"]
 
+    # Görsel sohbet ayarları
+    GEMINI_VISION_MODELS: List[str] = Field(
+        default_factory=lambda: _parse_keys("GEMINI_VISION_MODELS") or ["gemini-3.6-flash"]
+    )
+    CHAT_IMAGE_MAX_BYTES: int = 8 * 1024 * 1024
+    CHAT_IMAGE_MAX_PIXELS: int = 24_000_000
+    CHAT_IMAGE_BUCKET: str = "chat-images"
+    CHAT_IMAGE_SIGNED_URL_TTL_SECONDS: int = 3600
+
     # Supabase (Opsiyonel backend doğrudan veritabanı bağlantısı)
     SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
     SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "")

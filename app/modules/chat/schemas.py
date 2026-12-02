@@ -26,6 +26,10 @@ class ChatMessageRequest(BaseModel):
         None,
         description="Supabase chats tablosundaki sohbet ID'si (Yeni sohbette null bırakılır, sonraki mesajlarda dönen ID verilir)"
     )
+    summary: Optional[str] = Field(
+        None,
+        description="Supabase kullanılmayan istemciler için önceki sohbet özeti"
+    )
     image_base64: Optional[str] = Field(
         None,
         description="İsteğe bağlı görsel analizi (Şu anlık boş bırakabilirsiniz)"
@@ -43,6 +47,42 @@ class ChatMessageResponse(BaseModel):
     summary: str = Field(..., description="Güncellenmiş sohbet özeti (backend tarafından Supabase'de saklanır)")
     metrics: AIExecutionMetrics = Field(..., description="İstek telemetri ve token metrikleri")
     chat_id: Optional[str] = Field(None, description="İlgili sohbet ID")
+    attachments: List["AttachmentItem"] = Field(
+        default_factory=list,
+        description="Bu mesajla kaydedilen görseller"
+    )
+
+
+class VisualIssue(BaseModel):
+    type: str
+    location: str
+    severity: str
+
+
+class VisualAnalysis(BaseModel):
+    description: str = Field(min_length=1)
+    detected_issues: List[VisualIssue]
+    observations: List[str]
+    limitations: List[str]
+
+
+class AttachmentAnalysisItem(BaseModel):
+    id: str
+    model: str
+    result: Dict[str, Any]
+    created_at: str
+
+
+class AttachmentItem(BaseModel):
+    id: str
+    message_id: str
+    type: str = "image"
+    url: Optional[str] = None
+    mime_type: str
+    file_name: str
+    file_size: int
+    created_at: str
+    analysis: Optional[AttachmentAnalysisItem] = None
 
 
 class ProviderStatus(BaseModel):
@@ -85,6 +125,7 @@ class ChatMessageItem(BaseModel):
     content: str
     created_at: str
     sequence: int
+    attachments: List[AttachmentItem] = Field(default_factory=list)
 
 
 class ChatMessagesResponse(BaseModel):

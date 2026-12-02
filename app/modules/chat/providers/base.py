@@ -2,6 +2,7 @@ import json
 import re
 from typing import Optional, Dict, Any
 from pydantic import BaseModel
+from app.modules.chat.schemas import VisualAnalysis
 
 
 class QuotaExceededError(Exception):
@@ -32,6 +33,7 @@ class ProviderResult(BaseModel):
     output_tokens: Optional[int] = None
     total_tokens: Optional[int] = None
     latency_ms: float = 0.0
+    visual_analysis: Optional[VisualAnalysis] = None
 
 
 def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, str]:

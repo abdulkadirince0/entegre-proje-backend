@@ -1,6 +1,7 @@
 import logging
 import uuid
 import httpx
+from urllib.parse import quote
 from typing import Optional, Dict, Any, List
 
 from app.core.config import settings
@@ -48,6 +49,10 @@ class SupabaseService:
         if not url.endswith("/rest/v1"):
             url = f"{url}/rest/v1"
         return url
+
+    @classmethod
+    def _project_base_url(cls) -> str:
+        return settings.SUPABASE_URL.rstrip("/").removesuffix("/rest/v1")
 
     @classmethod
     async def get_chat(cls, chat_id: str) -> Optional[Dict[str, Any]]:
@@ -140,7 +145,13 @@ class SupabaseService:
         return 1
 
     @classmethod
-    async def save_message(cls, chat_id: str, role: str, content: str) -> bool:
+    async def save_message(
+        cls,
+        chat_id: str,
+        role: str,
+        content: str,
+        message_id: Optional[str] = None,
+    ) -> bool:
         """Kullanıcı veya asistan mesajını sohbete özel sıra numarasıyla kaydeder."""
         if not cls.is_configured() or not chat_id:
             return False
@@ -153,6 +164,8 @@ class SupabaseService:
             "content": content,
             "sequence": next_sequence,
         }
+        if message_id:
+            payload["id"] = message_id
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.post(url, json=payload, headers=cls._get_headers())
@@ -163,6 +176,178 @@ class SupabaseService:
         except Exception as e:
             logger.error(f"Supabase save_message bağlantı hatası: {str(e)}")
         return False
+
+    @classmethod
+    async def upload_chat_image(cls, storage_path: str, data: bytes, mime_type: str) -> bool:
+        """Doğrulanmış görsel baytlarını özel chat-images bucket'ına yükler."""
+        if not cls.is_configured():
+            return False
+        bucket = quote(settings.CHAT_IMAGE_BUCKET, safe="")
+        encoded_path = quote(storage_path, safe="/")
+        url = f"{cls._project_base_url()}/storage/v1/object/{bucket}/{encoded_path}"
+        headers = cls._get_headers()
+        headers["Content-Type"] = mime_type
+        headers["x-upsert"] = "false"
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                res = await client.post(url, content=data, headers=headers)
+            if res.status_code in (200, 201):
+                return True
+            logger.warning(f"Supabase Storage upload hatası: {res.status_code} - {res.text}")
+        except Exception as exc:
+            logger.error(f"Supabase Storage bağlantı hatası: {exc}")
+        return False
+
+    @classmethod
+    async def delete_chat_image(cls, storage_path: str) -> bool:
+        if not cls.is_configured():
+            return False
+        bucket = quote(settings.CHAT_IMAGE_BUCKET, safe="")
+        url = f"{cls._project_base_url()}/storage/v1/object/{bucket}"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.request(
+                    "DELETE",
+                    url,
+                    json={"prefixes": [storage_path]},
+                    headers=cls._get_headers(),
+                )
+            return res.status_code in (200, 204)
+        except Exception as exc:
+            logger.error(f"Supabase Storage silme hatası: {exc}")
+            return False
+
+    @classmethod
+    async def create_attachment(
+        cls,
+        attachment_id: str,
+        message_id: str,
+        chat_id: str,
+        storage_path: str,
+        mime_type: str,
+        file_name: str,
+        file_size: int,
+    ) -> Optional[Dict[str, Any]]:
+        if not cls.is_configured():
+            return None
+        payload = {
+            "id": attachment_id,
+            "message_id": message_id,
+            "chat_id": chat_id,
+            "storage_path": storage_path,
+            "mime_type": mime_type,
+            "file_name": file_name,
+            "file_size": file_size,
+        }
+        url = f"{cls._clean_base_url()}/attachments"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.post(url, json=payload, headers=cls._get_headers())
+            if res.status_code in (200, 201):
+                records = res.json()
+                return records[0] if records else None
+            logger.warning(f"Supabase attachment kayıt hatası: {res.status_code} - {res.text}")
+        except Exception as exc:
+            logger.error(f"Supabase attachment bağlantı hatası: {exc}")
+        return None
+
+    @classmethod
+    async def create_attachment_analysis(
+        cls,
+        attachment_id: str,
+        model: str,
+        result: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        if not cls.is_configured():
+            return None
+        payload = {"attachment_id": attachment_id, "model": model, "result": result}
+        url = f"{cls._clean_base_url()}/attachment_analyses"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.post(url, json=payload, headers=cls._get_headers())
+            if res.status_code in (200, 201):
+                records = res.json()
+                return records[0] if records else None
+            logger.warning(f"Supabase analiz kayıt hatası: {res.status_code} - {res.text}")
+        except Exception as exc:
+            logger.error(f"Supabase analiz bağlantı hatası: {exc}")
+        return None
+
+    @classmethod
+    async def delete_attachment(cls, attachment_id: str) -> bool:
+        if not cls.is_configured():
+            return False
+        url = f"{cls._clean_base_url()}/attachments?id=eq.{attachment_id}"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.delete(url, headers=cls._get_headers())
+            return res.status_code in (200, 204)
+        except Exception as exc:
+            logger.error(f"Supabase attachment silme hatası: {exc}")
+            return False
+
+    @classmethod
+    async def delete_message(cls, message_id: str) -> bool:
+        if not cls.is_configured():
+            return False
+        url = f"{cls._clean_base_url()}/messages?id=eq.{message_id}"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.delete(url, headers=cls._get_headers())
+            return res.status_code in (200, 204)
+        except Exception as exc:
+            logger.error(f"Supabase mesaj silme hatası: {exc}")
+            return False
+
+    @classmethod
+    async def create_signed_image_url(cls, storage_path: str) -> Optional[str]:
+        if not cls.is_configured():
+            return None
+        bucket = quote(settings.CHAT_IMAGE_BUCKET, safe="")
+        encoded_path = quote(storage_path, safe="/")
+        url = f"{cls._project_base_url()}/storage/v1/object/sign/{bucket}/{encoded_path}"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.post(
+                    url,
+                    json={"expiresIn": settings.CHAT_IMAGE_SIGNED_URL_TTL_SECONDS},
+                    headers=cls._get_headers(),
+                )
+            if res.status_code == 200:
+                signed = res.json().get("signedURL") or res.json().get("signedUrl")
+                if signed:
+                    if signed.startswith("/object/"):
+                        signed = f"/storage/v1{signed}"
+                    return f"{cls._project_base_url()}{signed}"
+        except Exception as exc:
+            logger.error(f"Supabase signed URL hatası: {exc}")
+        return None
+
+    @classmethod
+    async def get_chat_attachments(cls, chat_id: str) -> List[Dict[str, Any]]:
+        if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
+            return []
+        url = (
+            f"{cls._clean_base_url()}/attachments?chat_id=eq.{chat_id}"
+            "&select=*,attachment_analyses(*)&order=created_at.asc"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get(url, headers=cls._get_headers())
+            if res.status_code != 200:
+                return []
+            items = res.json()
+            for item in items:
+                analyses = item.pop("attachment_analyses", []) or []
+                item["analysis"] = analyses[0] if isinstance(analyses, list) else analyses
+                if not item["analysis"]:
+                    item["analysis"] = None
+                item["type"] = "image"
+                item["url"] = await cls.create_signed_image_url(item["storage_path"])
+            return items
+        except Exception as exc:
+            logger.error(f"Supabase attachment listeleme hatası: {exc}")
+            return []
 
     @classmethod
     async def log_ai_request(cls, chat_id: Optional[str], metrics: AIExecutionMetrics) -> bool:
@@ -220,6 +405,25 @@ class SupabaseService:
         return []
 
     @classmethod
+    async def get_latest_visual_analysis(cls, chat_id: str) -> Optional[Dict[str, Any]]:
+        url = f"{cls._clean_base_url()}/attachment_analyses"
+        params = {
+            "select": "result,attachments!inner(chat_id)",
+            "attachments.chat_id": f"eq.{chat_id}",
+            "order": "created_at.desc",
+            "limit": 1,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get(url, params=params, headers=cls._get_headers())
+            if res.status_code == 200:
+                records = res.json()
+                return records[0]["result"] if records else None
+        except (httpx.HTTPError, ValueError, KeyError):
+            logger.warning("Son görsel analizi alınamadı.")
+        return None
+
+    @classmethod
     async def get_chat_messages(cls, chat_id: str) -> List[Dict[str, Any]]:
         """Belirli bir chat_id'ye ait mesajları sequence sırasına göre getirir."""
         if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
@@ -230,7 +434,14 @@ class SupabaseService:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(url, headers=cls._get_headers())
                 if res.status_code == 200:
-                    return res.json()
+                    messages = res.json()
+                    attachments = await cls.get_chat_attachments(chat_id)
+                    by_message: Dict[str, List[Dict[str, Any]]] = {}
+                    for attachment in attachments:
+                        by_message.setdefault(str(attachment["message_id"]), []).append(attachment)
+                    for message in messages:
+                        message["attachments"] = by_message.get(str(message["id"]), [])
+                    return messages
                 logger.warning(f"Supabase get_chat_messages hatası: {res.status_code} - {res.text}")
         except Exception as e:
             logger.error(f"Supabase get_chat_messages bağlantı hatası: {str(e)}")

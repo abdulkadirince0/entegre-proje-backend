@@ -1,7 +1,12 @@
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query, status
-from fastapi.responses import JSONResponse
+from pathlib import Path
 
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from starlette.datastructures import UploadFile
+
+from app.core.config import settings
 from app.modules.chat.schemas import (
     ChatMessageRequest,
     ChatMessageResponse,
@@ -12,6 +17,7 @@ from app.modules.chat.schemas import (
 )
 from app.modules.chat.service import ChatService
 from app.modules.chat.supabase_service import SupabaseService
+from app.modules.chat.image_utils import ImageValidationError, validate_chat_image
 
 router = APIRouter(
     prefix="/chat",
@@ -24,7 +30,8 @@ router = APIRouter(
     response_model=ChatMessageResponse,
     summary="Hakkım Var Asistanına Mesaj Gönder (POST)",
     description=(
-        "Kullanıcının mesajını (`message`) alır. Devam eden sohbetlerde önceki hafıza, "
+        "JSON veya `multipart/form-data` ile kullanıcının mesajını (`message`) ve isteğe bağlı tek bir "
+        "JPEG/PNG/WebP görseli (`image`) alır. Devam eden sohbetlerde önceki hafıza, "
         "`chat_id` ile Supabase'den alınır; istemcinin `summary` göndermesi gerekmez. "
         "Yönetmen (Director) mekanizması ile sırasıyla **Gemini -> Groq -> OpenRouter** sağlayıcılarını "
         "ve tanımlı anahtar havuzlarını dener. Kota aşımı durumunda otomatik olarak sonraki anahtara ve modele geçer. "
@@ -38,19 +45,107 @@ router = APIRouter(
             "description": "Tüm AI sağlayıcı havuzları tükendi veya genel bir hata oluştu.",
         },
     },
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": ChatMessageRequest.model_json_schema()},
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "message": {"type": "string"},
+                            "chat_id": {"type": "string", "format": "uuid"},
+                            "conversation_id": {"type": "string", "format": "uuid"},
+                            "summary": {"type": "string"},
+                            "image": {"type": "string", "format": "binary"},
+                        },
+                    }
+                },
+            },
+        }
+    },
 )
-async def send_chat_message(request: ChatMessageRequest):
+async def send_chat_message(request: Request):
+    payload = None
+    image_bytes = None
+    image_mime_type = None
+    image_file_name = None
     try:
-        response = await ChatService.handle_message(request)
+        # Fonksiyonun doğrudan çağrıldığı birim testleri ve eski iç kullanım korunur.
+        if isinstance(request, ChatMessageRequest):
+            payload = request
+        else:
+            content_type = request.headers.get("content-type", "").lower()
+            if content_type.startswith("multipart/form-data"):
+                form = await request.form(max_files=1, max_fields=5)
+                image = form.get("image")
+                message = str(form.get("message") or "").strip()
+                if image is not None:
+                    if not isinstance(image, UploadFile):
+                        raise HTTPException(400, "image alanı bir dosya olmalıdır.")
+                    try:
+                        image_bytes = await image.read(settings.CHAT_IMAGE_MAX_BYTES + 1)
+                    finally:
+                        await form.close()
+                    if len(image_bytes) > settings.CHAT_IMAGE_MAX_BYTES:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            detail=f"Görsel en fazla {settings.CHAT_IMAGE_MAX_BYTES // (1024 * 1024)} MB olabilir.",
+                        )
+                    try:
+                        image_mime_type, _ = validate_chat_image(
+                            data=image_bytes,
+                            declared_mime=getattr(image, "content_type", "") or "",
+                            max_bytes=settings.CHAT_IMAGE_MAX_BYTES,
+                            max_pixels=settings.CHAT_IMAGE_MAX_PIXELS,
+                        )
+                    except ImageValidationError as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                            detail=str(exc),
+                        ) from exc
+                    image_file_name = Path(getattr(image, "filename", "") or "image").name[:255]
+                if not message and image_bytes:
+                    message = "Bu görseli tüketici uyuşmazlığı açısından analiz et."
+                payload = ChatMessageRequest(
+                    message=message,
+                    chat_id=form.get("chat_id") or form.get("conversation_id") or None,
+                    summary=form.get("summary") or None,
+                )
+            elif content_type.startswith("application/json"):
+                payload = ChatMessageRequest.model_validate(await request.json())
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                    detail="Content-Type application/json veya multipart/form-data olmalıdır.",
+                )
+
+        if not payload.message.strip():
+            raise HTTPException(status_code=400, detail="Mesaj boş olamaz.")
+        if image_bytes and payload.chat_id:
+            if not SupabaseService.is_valid_uuid(payload.chat_id):
+                raise HTTPException(400, "Geçersiz sohbet kimliği.")
+
+        response = await ChatService.handle_message(
+            payload,
+            image_bytes=image_bytes,
+            image_mime_type=image_mime_type,
+            image_file_name=image_file_name,
+        )
         return response
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={
                 "success": False,
                 "response": "Şu anda tüm yapay zeka sağlayıcılarımızın kotası dolu veya geçici bir kesinti yaşanıyor. Lütfen az sonra tekrar deneyiniz.",
                 "summary": "",
-                "chat_id": request.chat_id,
+                "chat_id": payload.chat_id if payload else None,
                 "metrics": {
                     "provider": "none",
                     "model": "none",
@@ -59,7 +154,7 @@ async def send_chat_message(request: ChatMessageRequest):
                     "total_tokens": 0,
                     "latency_ms": 0.0,
                     "status": "failed",
-                    "error_type": str(exc),
+                    "error_type": "chat_processing_failed",
                     "attempts_count": 0,
                 },
             },

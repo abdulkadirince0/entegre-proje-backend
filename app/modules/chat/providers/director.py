@@ -42,6 +42,7 @@ class AIDirector:
             "groq": list(settings.GROQ_MODELS),
             "openrouter": list(settings.OPENROUTER_MODELS),
         }
+        self.vision_models = list(settings.GEMINI_VISION_MODELS)
         self.priority_order = ["gemini", "groq", "openrouter"]
 
     def reload_keys_from_settings(self):
@@ -74,6 +75,8 @@ class AIDirector:
         summary: str = "",
         image_base64: Optional[str] = None,
         image_url: Optional[str] = None,
+        image_bytes: Optional[bytes] = None,
+        image_mime_type: Optional[str] = None,
     ) -> Tuple[ProviderResult, AIExecutionMetrics]:
         """Tüm sağlayıcılar ve anahtarlar arasında akıllı rotasyon yaparak yanıt üretir."""
         total_start = time.perf_counter()
@@ -81,13 +84,18 @@ class AIDirector:
         last_error_type = "none"
         last_exception_msg = ""
 
+        has_image = bool(image_bytes)
+        # Mevcut Groq/OpenRouter entegrasyonları görsel baytlarını modele iletmiyor.
+        # Bu nedenle görsel istekleri yalnızca gerçek multimodal akışa sahip Gemini'ye yönlendirilir.
+        request_priority = ["gemini"] if has_image else self.priority_order
+
         # 1. Öncelik sırasına göre sağlayıcıları gez
-        for provider_name in self.priority_order:
+        for provider_name in request_priority:
             keys = self.key_pools.get(provider_name, [])
             if not keys:
                 continue
 
-            models = self.models_map.get(provider_name, [])
+            models = self.vision_models if has_image and provider_name == "gemini" else self.models_map.get(provider_name, [])
             start_key_idx = self.active_indices.get(provider_name, 0)
             total_keys = len(keys)
 
@@ -113,6 +121,8 @@ class AIDirector:
                                 summary=summary,
                                 image_base64=image_base64,
                                 image_url=image_url,
+                                image_bytes=image_bytes,
+                                image_mime_type=image_mime_type,
                             )
                         elif provider_name == "groq":
                             result = await GroqProvider.generate(
@@ -180,7 +190,7 @@ class AIDirector:
                         continue
 
             # Gemini modellerinin tamamı 404 (bulunamadı) verdiyse anahtarın gerçekte izin verdiği modelleri keşfet
-            if provider_name == "gemini" and last_error_type == "api_error_404":
+            if not has_image and provider_name == "gemini" and last_error_type == "api_error_404":
                 discovered_tried = set(models)
                 for k_step in range(total_keys):
                     current_idx = (start_key_idx + k_step) % total_keys
@@ -200,6 +210,8 @@ class AIDirector:
                                 summary=summary,
                                 image_base64=image_base64,
                                 image_url=image_url,
+                                image_bytes=image_bytes,
+                                image_mime_type=image_mime_type,
                             )
                             self.active_indices[provider_name] = current_idx
                             total_latency = round((time.perf_counter() - total_start) * 1000, 2)
@@ -234,7 +246,7 @@ class AIDirector:
         
         # Test / Geliştirme ortamı için simülasyon yanıtı (Eğer API key girilmemişse)
         has_any_keys = any(len(k) > 0 for k in self.key_pools.values())
-        if not has_any_keys:
+        if not has_any_keys and not has_image:
             logger.info("[Yönetmen] Çevre değişkenlerinde API anahtarı tanımlanmadığı için akıllı simülasyon yanıtı üretiliyor.")
             mock_res, mock_summary = self._generate_development_mock(message, summary)
             res = ProviderResult(
