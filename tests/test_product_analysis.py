@@ -79,12 +79,47 @@ def test_clean_and_normalize():
     assert detail.ingredients.structured[0].text == "Şeker"
     assert detail.ingredients.structured[0].percent_estimate == 38.0
     assert detail.nutrition.added_sugars_100g == 38.0
+    assert detail.quantity_value == 36
+    assert detail.quantity_unit == "g"
+    assert detail.nutrition.serving_quantity_unit == "g"
+    assert detail.nutrition.label_basis == "100g"
+    assert detail.nutrition.label_values["added-sugars"].modifier == "~"
+    assert detail.nutrition.label_values["energy-kcal"].unit == "kcal"
+    assert detail.source.product_url.endswith("/8690504135913")
+    assert detail.source.last_modified_at.endswith("+00:00")
+    assert "tr" in detail.source.languages
+    assert detail.markets
 
     # Ham veri dahil etme testi
     detail_raw = ProductAnalysisService.clean_and_normalize(raw, include_raw=True)
     assert detail_raw.raw_openfoodfacts is not None
     assert len(detail_raw.raw_openfoodfacts.keys()) > 100
     print("✓ test_clean_and_normalize başarılı (Tüm zenginleştirilmiş alanlar doğrulandı).")
+
+
+def test_sparse_product_and_label_units():
+    detail = ProductAnalysisService.clean_and_normalize({
+        "status": 1,
+        "code": "00123456",
+        "product": {
+            "ingredients_text_tr": "Su",
+            "nutriments": {
+                "vitamin-d_value": "5",
+                "vitamin-d_unit": "µg",
+                "vitamin-d_100g": 0.000005,
+                "iron_value": "NaN",
+            },
+        },
+    })
+    assert detail.barcode == "00123456"
+    assert detail.nutrition.label_values["vitamin-d"].value == 5
+    assert detail.nutrition.label_values["vitamin-d"].unit == "µg"
+    assert detail.nutrition.additional_nutriments["vitamin-d_100g"] == 0.000005
+    assert "iron" not in detail.nutrition.label_values
+    assert detail.safety_alerts.allergens_declared is None
+    assert "allergens" in detail.source.missing_sections
+    assert "ingredients" not in detail.source.missing_sections
+    assert detail.raw_openfoodfacts is None
 
 
 async def test_get_product_endpoint():
@@ -148,11 +183,12 @@ async def run_all_tests():
     test_health_check()
     test_openapi_schema()
     test_clean_and_normalize()
+    test_sparse_product_and_label_units()
     await test_get_product_endpoint()
     await test_post_analyze_endpoint()
     await test_product_not_found()
     print("=" * 50)
-    print("🎉 TÜM 6 TEST BAŞARIYLA TAMAMLANDI!")
+    print("🎉 TÜM 7 TEST BAŞARIYLA TAMAMLANDI!")
     print("=" * 50)
 
 

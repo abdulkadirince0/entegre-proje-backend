@@ -17,10 +17,19 @@ class NutrientLevels(BaseModel):
     salt: Optional[NutrientLevelDetail] = Field(None, description="Tuz seviyesi")
 
 
+class NutrientLabelValue(BaseModel):
+    value: float = Field(..., description="Ambalajda bildirilen sayısal değer")
+    unit: Optional[str] = None
+    modifier: Optional[str] = Field(None, description="Yaklaşık veya eşik değer işareti (örn. ~, <)")
+
+
 class ProductNutrition(BaseModel):
     """Ürünün 100g ve porsiyon bazında detaylı besin değerleri tablosu."""
     serving_size: Optional[str] = Field(None, description="Porsiyon büyüklüğü (Örn: '1 porsiyon (36 g)')")
     serving_quantity: Optional[float] = Field(None, description="Porsiyon miktarı (sayısal)")
+    serving_quantity_unit: Optional[str] = None
+    label_basis: Optional[str] = Field(None, description="Kaynağın etiket beyanı temeli (100g veya serving)")
+    label_values: Dict[str, NutrientLabelValue] = Field(default_factory=dict)
     
     # 100 gram/ml değerleri
     energy_kcal_100g: Optional[float] = Field(None, description="100g Enerji (kcal)")
@@ -115,6 +124,8 @@ class ProductSafetyAlerts(BaseModel):
     traces: List[str] = Field(default_factory=list, description="Eser miktarda bulunabilecek maddeler (Örn: Fındık, Fıstık)")
     additives: List[str] = Field(default_factory=list, description="İçerdiği katkı maddeleri (E-kodları ve isimleri)")
     additives_count: int = Field(0, description="Katkı maddesi sayısı")
+    allergens_declared: Optional[str] = Field(None, description="Kaynakta yer alan alerjen beyanı")
+    traces_declared: Optional[str] = Field(None, description="Kaynakta yer alan eser miktar beyanı")
 
 
 class ProductCertifications(BaseModel):
@@ -123,6 +134,16 @@ class ProductCertifications(BaseModel):
     packaging_materials: List[str] = Field(default_factory=list, description="Ambalaj materyalleri (Geri dönüşüm, plastik, karton vb.)")
     packagings: List[Dict[str, Any]] = Field(default_factory=list, description="Ambalaj detayları ve parçaları")
     emb_codes: Optional[str] = Field(None, description="Paketleme ve fabrika kodları")
+    packaging_text: Optional[str] = None
+    recycling_tags: List[str] = Field(default_factory=list)
+
+
+class ProductSource(BaseModel):
+    name: str = "Open Food Facts"
+    product_url: Optional[str] = None
+    last_modified_at: Optional[str] = None
+    languages: List[str] = Field(default_factory=list)
+    missing_sections: List[str] = Field(default_factory=list, description="Kaynakta veri bulunmayan bölümler")
 
 
 class ProductDetail(BaseModel):
@@ -133,9 +154,13 @@ class ProductDetail(BaseModel):
     brand: Optional[str] = Field(None, description="Marka adı")
     brand_owner: Optional[str] = Field(None, description="Markanın sahibi / tescilli şirket")
     quantity: Optional[str] = Field(None, description="Net gramaj / miktar (Örn: '36 g', '1000 ml')")
+    quantity_value: Optional[float] = None
+    quantity_unit: Optional[str] = None
     categories: List[str] = Field(default_factory=list, description="Kategori listesi")
     categories_hierarchy: List[str] = Field(default_factory=list, description="Kategori hiyerarşi etiketleri")
     origin_country: Optional[str] = Field(None, description="Üretim / Menşei ülke")
+    markets: List[str] = Field(default_factory=list, description="Kaynakta kayıtlı satış ülkesi etiketleri")
+    origin_label: Optional[str] = Field(None, description="Kaynakta bildirilen menşei etiketi")
     origins: Optional[str] = Field(None, description="Hammadde menşei")
     manufacturing_places: Optional[str] = Field(None, description="Üretim yeri veya fabrika bilgisi")
     stores: List[str] = Field(default_factory=list, description="Satıldığı mağazalar veya market zincirleri")
@@ -146,6 +171,7 @@ class ProductDetail(BaseModel):
     health_scores: ProductHealthScores = Field(default_factory=ProductHealthScores, description="Sağlık, besleyicilik ve çevre skorları")
     safety_alerts: ProductSafetyAlerts = Field(default_factory=ProductSafetyAlerts, description="Alerjenler ve katkı maddeleri uyarıları")
     certifications: ProductCertifications = Field(default_factory=ProductCertifications, description="Sertifikalar ve kalite etiketleri")
+    source: ProductSource = Field(default_factory=ProductSource)
     
     raw_openfoodfacts: Optional[Dict[str, Any]] = Field(None, description="İstendiği takdirde Open Food Facts'in tüm filtrelenmemiş 240+ ham alanını içeren obje")
 

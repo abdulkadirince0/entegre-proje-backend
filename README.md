@@ -57,6 +57,8 @@ Content-Type: application/json
 
 > **İpucu:** Eğer Open Food Facts'in 240+ ham alanının hiçbir filtreden geçmemiş orijinal halini de görmek isterseniz `"include_raw": true` gönderebilirsiniz. Bu durumda tüm orijinal veri `data.raw_openfoodfacts` altında gelecektir.
 
+Standart yanıtta `data.nutrition.label_values` etiket değerlerini orijinal birimleriyle, `data.source` kaynak bağlantısını ve eksik bölümleri, `data.markets` satış ülkesi etiketlerini içerir. Ayrıca miktar ve porsiyon birimleri, alerjen ve eser miktar beyanları ile ambalaj ve geri dönüşüm bilgileri kaynakta varsa döner. Boş alerjen listesi ürünün alerjen içermediğini göstermez.
+
 #### Yanıt Durum Kodları:
 - **`200 OK`**: Ürün bulundu ve başarıyla analiz edildi (`success: true`).
 - **`404 Not Found`**: Bu barkoda ait ürün bulunamadı (`success: false`).
@@ -278,7 +280,7 @@ Görsel analizinin varsayılan modeli `gemini-3.6-flash`. Gerekirse `GEMINI_VISI
 
 ## 🧪 Testleri Çalıştırma
 ```bash
-python tests/test_product_analysis.py   # Barkod modülü testleri (6/6)
+python tests/test_product_analysis.py   # Barkod modülü testleri (7/7)
 python tests/test_chat_assistant.py      # Chat ve Yönetmen rotasyon testleri (6/6)
 python tests/test_chat_image.py          # Görsel doğrulama, yönlendirme ve kalıcı kayıt testleri
 ```

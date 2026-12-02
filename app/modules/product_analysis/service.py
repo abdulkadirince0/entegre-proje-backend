@@ -1,4 +1,6 @@
 import re
+import math
+from datetime import datetime, timezone
 import httpx
 from typing import Optional, Dict, Any, List
 
@@ -15,6 +17,8 @@ from app.modules.product_analysis.schemas import (
     NutrientLevelDetail,
     StructuredIngredient,
     NutriScoreBreakdown,
+    NutrientLabelValue,
+    ProductSource,
 )
 
 # Alerjenlerin Türkçe karşılıkları
@@ -87,6 +91,16 @@ STANDARD_NUTRIMENT_PREFIXES = {
 
 class ProductAnalysisService:
     @staticmethod
+    def _finite_number(value: Any) -> Optional[float]:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            return None
+        try:
+            number = float(value)
+            return number if math.isfinite(number) else None
+        except (ValueError, OverflowError):
+            return None
+
+    @staticmethod
     def _clean_tag(tag: str) -> str:
         """'en:pure-cocoa-butter' veya 'tr:fındık' gibi tag'leri temizler."""
         if not tag:
@@ -151,8 +165,8 @@ class ProductAnalysisService:
             or p.get("generic_name_tr")
             or p.get("generic_name")
         )
-        nutriments = p.get("nutriments", {})
-        if not raw_name and not p.get("ingredients_text") and not nutriments:
+        nutriments = p.get("nutriments") or {}
+        if not raw_name and not (p.get("ingredients_text_tr") or p.get("ingredients_text")) and not nutriments:
             return None
 
         product_name = (raw_name or "İsimsiz Ürün").strip()
@@ -161,12 +175,7 @@ class ProductAnalysisService:
         brand_owner = p.get("brand_owner") or p.get("brand_owner_imported") or None
         quantity = p.get("quantity") or None
         serving_size = p.get("serving_size") or None
-        serving_qty = None
-        if p.get("serving_quantity") is not None:
-            try:
-                serving_qty = float(p.get("serving_quantity"))
-            except (ValueError, TypeError):
-                pass
+        serving_qty = cls._finite_number(p.get("serving_quantity"))
         
         # Kategoriler (Tüm kategorileri ve hiyerarşi etiketlerini al)
         categories = []
@@ -226,9 +235,25 @@ class ProductAnalysisService:
             if base_k not in STANDARD_NUTRIMENT_PREFIXES and not nk.endswith(("_unit", "_modifier", "_value")):
                 additional_nutriments[nk] = nv
 
+        label_values = {}
+        for key, raw_value in nutriments.items():
+            if not key.endswith("_value"):
+                continue
+            value = cls._finite_number(raw_value)
+            if value is not None:
+                nutrient = key.removesuffix("_value")
+                label_values[nutrient] = NutrientLabelValue(
+                    value=value,
+                    unit=nutriments.get(f"{nutrient}_unit") or None,
+                    modifier=nutriments.get(f"{nutrient}_modifier") or None,
+                )
+
         nutrition = ProductNutrition(
             serving_size=serving_size,
             serving_quantity=serving_qty,
+            serving_quantity_unit=p.get("serving_quantity_unit") or None,
+            label_basis=p.get("nutrition_data_per") or None,
+            label_values=label_values,
             # 100g
             energy_kcal_100g=nutriments.get("energy-kcal_100g"),
             energy_kj_100g=nutriments.get("energy-kj_100g"),
@@ -405,6 +430,8 @@ class ProductAnalysisService:
             traces=traces,
             additives=additives,
             additives_count=len(additives),
+            allergens_declared=p.get("allergens") or None,
+            traces_declared=p.get("traces") or None,
         )
 
         # 7. Sertifikalar ve Kalite Etiketleri
@@ -427,6 +454,29 @@ class ProductAnalysisService:
             packaging_materials=packaging_materials,
             packagings=packagings if isinstance(packagings, list) else [],
             emb_codes=p.get("emb_codes") or None,
+            packaging_text=p.get("packaging_text_tr") or p.get("packaging_text") or None,
+            recycling_tags=p.get("packaging_recycling_tags") or [],
+        )
+
+        last_modified_at = None
+        last_modified = cls._finite_number(p.get("last_modified_t"))
+        if last_modified is not None:
+            try:
+                last_modified_at = datetime.fromtimestamp(last_modified, timezone.utc).isoformat()
+            except (OverflowError, OSError, ValueError):
+                pass
+        sections = {
+            "nutrition": nutriments,
+            "ingredients": ingredients_raw or structured_ingredients,
+            "allergens": allergens or safety_alerts.allergens_declared,
+            "traces": traces or safety_alerts.traces_declared,
+            "packaging": packaging_materials or packagings or certifications.packaging_text,
+        }
+        source = ProductSource(
+            product_url=f"https://world.openfoodfacts.org/product/{barcode}" if re.fullmatch(r"[0-9]+", str(barcode)) else None,
+            last_modified_at=last_modified_at,
+            languages=sorted((p.get("languages_codes") or {}).keys()),
+            missing_sections=[section for section, value in sections.items() if not value],
         )
 
         # 8. Ham Veri (İstendiğinde tam orijinal Open Food Facts JSON'u)
@@ -439,9 +489,13 @@ class ProductAnalysisService:
             brand=brand,
             brand_owner=brand_owner,
             quantity=quantity,
+            quantity_value=cls._finite_number(p.get("product_quantity")),
+            quantity_unit=p.get("product_quantity_unit") or None,
             categories=categories,
             categories_hierarchy=categories_hierarchy,
             origin_country=origin_country,
+            markets=p.get("countries_tags") or [],
+            origin_label=p.get("origin_tr") or p.get("origin") or None,
             origins=origins,
             manufacturing_places=manufacturing_places,
             stores=stores,
@@ -451,6 +505,7 @@ class ProductAnalysisService:
             health_scores=health_scores,
             safety_alerts=safety_alerts,
             certifications=certifications,
+            source=source,
             raw_openfoodfacts=raw_off,
         )
 
