@@ -230,7 +230,7 @@ curl -X POST http://localhost:8000/api/v1/chat/message \
   -F "image=@telefon-hasari.jpg;type=image/jpeg"
 ```
 
-`chat_id` yerine `conversation_id` da kabul edilir. Görsel gönderildiğinde Gemini multimodal model havuzu kullanılır; metin mesajları mevcut sağlayıcı sırasını kullanmaya devam eder.
+Multipart isteğinde `chat_id` yerine `conversation_id` da kabul edilir. Yalnızca görsel göndermek için `message` alanını atlayabilirsiniz. Swagger, JSON için `ChatMessageRequest`, multipart için `ChatMultipartMessageRequest` şemasını gösterir. Eski JSON istemcilerinin `image_base64` ve `image_url` alanları desteklenmeye devam eder. Yeni görsel yüklemelerinde `image` dosya alanını kullanın.
 
 #### Örnek JSON Yanıtı
 ```json

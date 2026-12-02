@@ -4,11 +4,11 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from starlette.datastructures import UploadFile
 
 from app.core.config import settings
 from app.modules.chat.schemas import (
     ChatMessageRequest,
+    ChatMultipartMessageRequest,
     ChatMessageResponse,
     ProviderPoolStatusResponse,
     ChatListResponse,
@@ -33,14 +33,16 @@ router = APIRouter(
         "JSON veya `multipart/form-data` ile kullanıcının mesajını (`message`) ve isteğe bağlı tek bir "
         "JPEG/PNG/WebP görseli (`image`) alır. Devam eden sohbetlerde önceki hafıza, "
         "`chat_id` ile Supabase'den alınır; istemcinin `summary` göndermesi gerekmez. "
-        "Yönetmen (Director) mekanizması ile sırasıyla **Gemini -> Groq -> OpenRouter** sağlayıcılarını "
-        "ve tanımlı anahtar havuzlarını dener. Kota aşımı durumunda otomatik olarak sonraki anahtara ve modele geçer. "
+        "Metin mesajları mevcut sağlayıcı havuzunu, dosya yüklemeleri Gemini görsel modellerini kullanır. "
         "Yanıtta asistanın hukuki rehberliği, güncellenmiş hafıza özeti ve kullanılan model/token telemetrisi döner."
     ),
     responses={
         200: {
             "description": "Asistan başarıyla yanıt üretti ve özet güncellendi.",
         },
+        400: {"description": "İstek gövdesi, mesaj veya sohbet kimliği geçersiz."},
+        413: {"description": "Görsel dosyası izin verilen boyutu aşıyor."},
+        415: {"description": "İstek veya görsel biçimi desteklenmiyor."},
         500: {
             "description": "Tüm AI sağlayıcı havuzları tükendi veya genel bir hata oluştu.",
         },
@@ -51,16 +53,7 @@ router = APIRouter(
             "content": {
                 "application/json": {"schema": ChatMessageRequest.model_json_schema()},
                 "multipart/form-data": {
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "message": {"type": "string"},
-                            "chat_id": {"type": "string", "format": "uuid"},
-                            "conversation_id": {"type": "string", "format": "uuid"},
-                            "summary": {"type": "string"},
-                            "image": {"type": "string", "format": "binary"},
-                        },
-                    }
+                    "schema": ChatMultipartMessageRequest.model_json_schema()
                 },
             },
         }
@@ -76,18 +69,15 @@ async def send_chat_message(request: Request):
         if isinstance(request, ChatMessageRequest):
             payload = request
         else:
-            content_type = request.headers.get("content-type", "").lower()
-            if content_type.startswith("multipart/form-data"):
-                form = await request.form(max_files=1, max_fields=5)
-                image = form.get("image")
-                message = str(form.get("message") or "").strip()
-                if image is not None:
-                    if not isinstance(image, UploadFile):
-                        raise HTTPException(400, "image alanı bir dosya olmalıdır.")
-                    try:
+            content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if content_type == "multipart/form-data":
+                async with request.form(max_files=1, max_fields=5) as form:
+                    upload = ChatMultipartMessageRequest.model_validate(dict(form))
+                    image = upload.image
+                    if image is not None:
                         image_bytes = await image.read(settings.CHAT_IMAGE_MAX_BYTES + 1)
-                    finally:
-                        await form.close()
+                message = upload.message.strip()
+                if image is not None:
                     if len(image_bytes) > settings.CHAT_IMAGE_MAX_BYTES:
                         raise HTTPException(
                             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -110,10 +100,10 @@ async def send_chat_message(request: Request):
                     message = "Bu görseli tüketici uyuşmazlığı açısından analiz et."
                 payload = ChatMessageRequest(
                     message=message,
-                    chat_id=form.get("chat_id") or form.get("conversation_id") or None,
-                    summary=form.get("summary") or None,
+                    chat_id=upload.chat_id or upload.conversation_id or None,
+                    summary=upload.summary or None,
                 )
-            elif content_type.startswith("application/json"):
+            elif content_type == "application/json":
                 payload = ChatMessageRequest.model_validate(await request.json())
             else:
                 raise HTTPException(
@@ -121,8 +111,6 @@ async def send_chat_message(request: Request):
                     detail="Content-Type application/json veya multipart/form-data olmalıdır.",
                 )
 
-        if not payload.message.strip():
-            raise HTTPException(status_code=400, detail="Mesaj boş olamaz.")
         if image_bytes and payload.chat_id:
             if not SupabaseService.is_valid_uuid(payload.chat_id):
                 raise HTTPException(400, "Geçersiz sohbet kimliği.")
@@ -136,8 +124,16 @@ async def send_chat_message(request: Request):
         return response
     except HTTPException:
         raise
-    except (ValidationError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValidationError as exc:
+        fields = [
+            ".".join(map(str, error["loc"]))
+            for error in exc.errors(include_input=False, include_context=False, include_url=False)
+            if error["loc"]
+        ]
+        detail = f"Geçersiz istek alanları: {', '.join(fields)}." if fields else "Geçersiz istek gövdesi."
+        raise HTTPException(status_code=400, detail=detail) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="İstek gövdesi okunamadı.") from exc
     except Exception:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

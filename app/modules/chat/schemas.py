@@ -1,5 +1,7 @@
-from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
+from typing import Annotated, Optional, List, Dict, Any
+from fastapi import UploadFile
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic.json_schema import SkipJsonSchema
 
 
 class AIExecutionMetrics(BaseModel):
@@ -15,28 +17,53 @@ class AIExecutionMetrics(BaseModel):
     attempts_count: int = Field(1, description="Başarılı olana kadar yapılan toplam deneme / rotasyon sayısı")
 
 
-class ChatMessageRequest(BaseModel):
-    """Kullanıcıdan gelen mesaj ve isteğe bağlı sohbet kimliği."""
-    message: str = Field(
-        ...,
-        description="Kullanıcının gönderdiği son soru veya mesaj",
-        examples=["Satın aldığım telefon 3 gün sonra arızalandı, satıcı iade almıyor. Haklarım neler?"]
-    )
+class ChatContextFields(BaseModel):
     chat_id: Optional[str] = Field(
         None,
-        description="Supabase chats tablosundaki sohbet ID'si (Yeni sohbette null bırakılır, sonraki mesajlarda dönen ID verilir)"
+        description="Devam eden sohbetin kimliği. Yeni sohbet için bu alanı göndermeyin."
     )
     summary: Optional[str] = Field(
         None,
         description="Supabase kullanılmayan istemciler için önceki sohbet özeti"
     )
+
+
+class ChatMessageRequest(ChatContextFields):
+    """application/json ile gönderilen sohbet mesajı."""
+
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
+        description="Kullanıcının gönderdiği soru veya mesaj",
+        examples=["Telefonum arızalandı. Haklarım neler?"],
+    )
     image_base64: Optional[str] = Field(
         None,
-        description="İsteğe bağlı görsel analizi (Şu anlık boş bırakabilirsiniz)"
+        description="Eski istemciler için Base64 girdisi. Kalıcı görsel analizi için multipart image alanını kullanın.",
+        json_schema_extra={"deprecated": True},
     )
     image_url: Optional[str] = Field(
         None,
-        description="İsteğe bağlı görsel URL (Şu anlık boş bırakabilirsiniz)"
+        description="Eski istemciler için metin olarak iletilen URL. Dosya yüklemesi için multipart image alanını kullanın.",
+        json_schema_extra={"deprecated": True},
+    )
+
+
+class ChatMultipartMessageRequest(ChatContextFields):
+    """multipart/form-data ile gönderilen metin ve/veya tek görsel."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "anyOf": [
+                {"required": ["message"], "properties": {"message": {"minLength": 1}}},
+                {"required": ["image"]},
+            ]
+        }
+    )
+    message: str = Field("", description="Mesaj metni. Görsel gönderildiğinde boş bırakılabilir.")
+    conversation_id: Optional[str] = Field(None, description="chat_id alanının alternatif adı.")
+    image: UploadFile | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None,
+        description="Tek JPEG, PNG veya WebP dosyası. En fazla 8 MB.",
+        json_schema_extra={"format": "binary"},
     )
 
 

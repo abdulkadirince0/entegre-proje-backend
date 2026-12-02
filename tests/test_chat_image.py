@@ -25,6 +25,32 @@ def _png_bytes() -> bytes:
 
 
 class ImageValidationTests(unittest.TestCase):
+    def test_openapi_distinguishes_json_and_multipart_contracts(self):
+        content = app.openapi()["paths"]["/api/v1/chat/message"]["post"]["requestBody"]["content"]
+        json_schema = content["application/json"]["schema"]
+        self.assertEqual(json_schema["required"], ["message"])
+        self.assertTrue(json_schema["properties"]["image_base64"]["deprecated"])
+        self.assertNotIn("image", json_schema["properties"])
+        multipart_schema = content["multipart/form-data"]["schema"]
+        self.assertEqual(multipart_schema["properties"]["image"]["format"], "binary")
+        self.assertIn("conversation_id", multipart_schema["properties"])
+        self.assertEqual([option["required"] for option in multipart_schema["anyOf"]], [["message"], ["image"]])
+
+    def test_http_validation_uses_the_request_contracts(self):
+        with TestClient(app) as client, patch.object(
+            SupabaseService, "is_configured", return_value=False
+        ):
+            path = "/api/v1/chat/message"
+            self.assertEqual(client.post(path, json={"message": "   "}).status_code, 400)
+            self.assertEqual(client.post(path, files={"image": (None, "not-a-file")}).status_code, 400)
+            response = client.post(
+                path,
+                data={"conversation_id": "not-a-uuid"},
+                files={"image": ("hasar.png", _png_bytes(), "image/png")},
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()["detail"], "Geçersiz sohbet kimliği.")
+
     def test_real_format_is_detected(self):
         mime, extension = validate_chat_image(
             _png_bytes(), "image/png", max_bytes=1024 * 1024, max_pixels=1000
