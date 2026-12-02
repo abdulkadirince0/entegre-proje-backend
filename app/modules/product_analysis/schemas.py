@@ -1,4 +1,4 @@
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -158,7 +158,11 @@ class ProductDetail(BaseModel):
     quantity_unit: Optional[str] = None
     categories: List[str] = Field(default_factory=list, description="Kategori listesi")
     categories_hierarchy: List[str] = Field(default_factory=list, description="Kategori hiyerarşi etiketleri")
-    origin_country: Optional[str] = Field(None, description="Üretim / Menşei ülke")
+    origin_country: Optional[str] = Field(
+        None,
+        description="Eski istemciler için satış ülkelerinin kaynak metni. Menşe için origin_label veya origins kullanın.",
+        json_schema_extra={"deprecated": True},
+    )
     markets: List[str] = Field(default_factory=list, description="Kaynakta kayıtlı satış ülkesi etiketleri")
     origin_label: Optional[str] = Field(None, description="Kaynakta bildirilen menşei etiketi")
     origins: Optional[str] = Field(None, description="Hammadde menşei")
@@ -178,7 +182,7 @@ class ProductDetail(BaseModel):
 
 class BarcodeAnalysisRequest(BaseModel):
     """Frontend'den gelen barkod sorgulama isteği."""
-    barcode: str = Field(..., examples=["8690504135913"], description="Okutulan barkod numarası (örn: 8690504135913)")
+    barcode: str = Field(..., examples=["8690504135913"], description="Rakam dizisi. Başındaki sıfırları korumak için metin olarak gönderin.")
     include_raw: bool = Field(False, description="Open Food Facts'in tüm filtrelenmemiş ham JSON verisini de yanıta dahil et (true/false)")
 
 
@@ -188,3 +192,10 @@ class ProductAnalysisResponse(BaseModel):
     message: str = Field(..., description="Durum mesajı")
     barcode: str = Field(..., description="Sorgulanan barkod numarası")
     data: Optional[ProductDetail] = Field(None, description="Ayıklanmış ve temizlenmiş ürün verisi (Bulunamazsa null)")
+
+
+class ProductAnalysisError(BaseModel):
+    success: Literal[False] = False
+    message: str
+    barcode: str
+    data: None = None

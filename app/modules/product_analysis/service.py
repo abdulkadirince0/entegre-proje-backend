@@ -521,5 +521,12 @@ class ProductAnalysisService:
             if response.status_code == 404:
                 return None
             response.raise_for_status()
-            data = response.json()
+            try:
+                data = response.json()
+                if not isinstance(data, dict) or data.get("status") not in (0, 1):
+                    raise ValueError("Beklenmeyen Open Food Facts yanıt yapısı.")
+                if data["status"] == 1 and not isinstance(data.get("product"), dict):
+                    raise ValueError("Ürün verisi eksik veya geçersiz.")
+            except ValueError as exc:
+                raise httpx.DecodingError("Open Food Facts yanıtı okunamadı.", request=response.request) from exc
             return cls.clean_and_normalize(data, include_raw=include_raw)

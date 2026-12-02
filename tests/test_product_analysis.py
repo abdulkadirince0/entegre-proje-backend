@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 from unittest.mock import patch, AsyncMock
+import httpx
 
 # Proje ana dizinini sys.path'e ekle
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -35,6 +36,10 @@ def test_openapi_schema():
     assert "/api/v1/products/analyze" in schema["paths"]
     assert "ProductAnalysisResponse" in schema["components"]["schemas"]
     assert "ProductDetail" in schema["components"]["schemas"]
+    responses = schema["paths"]["/api/v1/products/analyze"]["post"]["responses"]
+    assert {"400", "404", "500", "502"} <= responses.keys()
+    example = responses["200"]["content"]["application/json"]["example"]["data"]
+    assert {"source", "markets", "nutrition"} <= example.keys()
     print("✓ test_openapi_schema başarılı.")
 
 
@@ -187,9 +192,34 @@ async def run_all_tests():
     await test_get_product_endpoint()
     await test_post_analyze_endpoint()
     await test_product_not_found()
+    await test_barcode_input_and_upstream_failures()
     print("=" * 50)
-    print("🎉 TÜM 7 TEST BAŞARIYLA TAMAMLANDI!")
+    print("🎉 TÜM 8 TEST BAŞARIYLA TAMAMLANDI!")
     print("=" * 50)
+
+
+async def test_barcode_input_and_upstream_failures():
+    with patch.object(ProductAnalysisService, "fetch_product_by_barcode", new_callable=AsyncMock) as fetch:
+        for invalid in ("   ", "0012abc"):
+            response = await analyze_product(BarcodeAnalysisRequest(barcode=invalid))
+            assert response.status_code == 400
+        fetch.assert_not_awaited()
+
+    for status_code, body in ((503, b"Unavailable"), (200, b"<html>Invalid response</html>")):
+        def handle(request):
+            assert request.url.path.endswith("/00123456.json")
+            return httpx.Response(status_code, content=body, request=request)
+
+        transport = httpx.MockTransport(handle)
+        client = httpx.AsyncClient(transport=transport)
+        with patch("app.modules.product_analysis.service.httpx.AsyncClient", return_value=client):
+            response = await analyze_product(BarcodeAnalysisRequest(barcode=" 00 123456 "))
+            assert response.status_code == 502
+            data = json.loads(response.body)
+            assert data["barcode"] == "00123456"
+            assert data["success"] is False
+            assert data["data"] is None
+            assert "://" not in data["message"]
 
 
 if __name__ == "__main__":

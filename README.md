@@ -12,7 +12,7 @@ FastAPI ile modüler bir mimaride geliştirilmiştir. Gelecekte eklenecek tüm m
 | :--- | :---: | :--- |
 | **Ürün ve İçerik Analizi (Barkod)** | ✅ **Tamamlandı** | Kamera/barkod ile okutulan ürünün Open Food Facts üzerinden besin, içerik, alerjen ve sağlık skorlarını analiz eder. |
 | **Hakkım Var (Tüketici Danışmanı AI Chat)** | ✅ **Tamamlandı** | Çoklu sağlayıcı havuzu (Gemini ➔ Groq ➔ OpenRouter) ve anahtar rotasyonuyla çalışan, hafızalı tüketici hakları danışmanı. |
-| **Görsel Kusur Analizi** | ⏳ Sırada | Ürün fotoğrafındaki kırık, çatlak ve fiziksel kusurları yapay zeka ile tespit eder. |
+| **Görsel Kusur Analizi** | ✅ Uygulandı | Ürün fotoğrafını destekleyen sohbet uç noktası, Gemini analizi ve Supabase geçmişi. |
 | **Dilekçe ve Kanıt Paketi** | ⏳ Planlandı | Tüketici Hakem Heyeti için başvuru dilekçesi ve kanıt dosyasını PDF olarak üretir. |
 | **Firma Bilgileri ve Ön İhtar** | ⏳ Planlandı | Faturadan firma bilgilerini okuyarak noter/mail ön ihtar metni hazırlar. |
 | **TÜBİS Başvuru Rehberi** | ⏳ Planlandı | E-devlet TÜBİS sistemine adım adım başvuru kılavuzu sunar. |
@@ -60,9 +60,13 @@ Content-Type: application/json
 Standart yanıtta `data.nutrition.label_values` etiket değerlerini orijinal birimleriyle, `data.source` kaynak bağlantısını ve eksik bölümleri, `data.markets` satış ülkesi etiketlerini içerir. Ayrıca miktar ve porsiyon birimleri, alerjen ve eser miktar beyanları ile ambalaj ve geri dönüşüm bilgileri kaynakta varsa döner. Boş alerjen listesi ürünün alerjen içermediğini göstermez.
 
 #### Yanıt Durum Kodları:
+- **`400 Bad Request`**: Barkod boş veya rakam dışı karakter içeriyor.
 - **`200 OK`**: Ürün bulundu ve başarıyla analiz edildi (`success: true`).
 - **`404 Not Found`**: Bu barkoda ait ürün bulunamadı (`success: false`).
 - **`502 Bad Gateway`**: Dış servis (Open Food Facts) yanıt vermedi (`success: false`).
+- **`500 Internal Server Error`**: Beklenmeyen analiz hatası.
+
+`origin_country` eski istemciler için satış ülkelerinin kaynak metnini korur. Satış ülkeleri için `markets`, menşe için `origin_label` veya `origins` alanlarını kullanın.
 
 ---
 
@@ -280,7 +284,7 @@ Görsel analizinde önce `gemini-3.6-flash`, ardından `gemini-3.5-flash-lite` d
 
 ## 🧪 Testleri Çalıştırma
 ```bash
-python tests/test_product_analysis.py   # Barkod modülü testleri (7/7)
+python tests/test_product_analysis.py   # Barkod modülü testleri
 python tests/test_chat_assistant.py      # Chat ve Yönetmen rotasyon testleri (6/6)
 python tests/test_chat_image.py          # Görsel doğrulama, yönlendirme ve kalıcı kayıt testleri
 ```

@@ -8,6 +8,7 @@ from app.modules.chat.providers.base import (
     ProviderResult,
     QuotaExceededError,
     ProviderAPIError,
+    ChatProvidersUnavailable,
 )
 from app.modules.chat.providers.gemini import GeminiProvider
 from app.modules.chat.providers.groq import GroqProvider
@@ -82,7 +83,6 @@ class AIDirector:
         total_start = time.perf_counter()
         attempts = 0
         last_error_type = "none"
-        last_exception_msg = ""
 
         has_image = bool(image_bytes)
         # Mevcut Groq/OpenRouter entegrasyonları görsel baytlarını modele iletmiyor.
@@ -165,7 +165,6 @@ class AIDirector:
 
                     except QuotaExceededError as q_err:
                         last_error_type = "quota_exceeded"
-                        last_exception_msg = str(q_err)
                         logger.warning(
                             f"[Yönetmen Kota Uyarısı] {provider_name} Key #{current_idx + 1} kotası doldu! "
                             f"Sonraki anahtara geçiliyor... ({str(q_err)})"
@@ -176,7 +175,6 @@ class AIDirector:
 
                     except ProviderAPIError as api_err:
                         last_error_type = f"api_error_{api_err.status_code}"
-                        last_exception_msg = str(api_err)
                         if has_image and api_err.status_code in (503, 504):
                             logger.warning(
                                 "Görsel modeli %s yanıt vermedi (HTTP %d); sıradaki model deneniyor.",
@@ -191,7 +189,6 @@ class AIDirector:
 
                     except Exception as unk_err:
                         last_error_type = "unexpected_error"
-                        last_exception_msg = str(unk_err)
                         logger.error(f"[Yönetmen Beklenmeyen Hata] {provider_name}: {str(unk_err)}")
                         continue
 
@@ -234,17 +231,14 @@ class AIDirector:
                             )
                             logger.info(f"[Yönetmen Dinamik Keşif] Başarılı yanıt alındı! (gemini - {d_model})")
                             return result, metrics
-                        except QuotaExceededError as q_err:
+                        except QuotaExceededError:
                             last_error_type = "quota_exceeded"
-                            last_exception_msg = str(q_err)
                             break
                         except ProviderAPIError as api_err:
                             last_error_type = f"api_error_{api_err.status_code}"
-                            last_exception_msg = str(api_err)
                             continue
-                        except Exception as unk_err:
+                        except Exception:
                             last_error_type = "unexpected_error"
-                            last_exception_msg = str(unk_err)
                             continue
 
         # 2. Eğer hiçbir sağlayıcıda anahtar yoksa veya hepsi tükendiyse:
@@ -287,12 +281,10 @@ class AIDirector:
             total_tokens=0,
             latency_ms=total_latency,
             status="failed",
-            error_type=last_error_type or "all_providers_exhausted",
+            error_type=last_error_type if attempts else "no_provider_available",
             attempts_count=attempts,
         )
-        raise RuntimeError(
-            f"Tüm AI sağlayıcı havuzları ve anahtarları tükendi. Son hata: {last_exception_msg or last_error_type}"
-        )
+        raise ChatProvidersUnavailable(metrics)
 
     @staticmethod
     def _generate_development_mock(message: str, summary: str) -> Tuple[str, str]:

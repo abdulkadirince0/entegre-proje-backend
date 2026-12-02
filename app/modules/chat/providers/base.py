@@ -2,7 +2,13 @@ import json
 import re
 from typing import Optional, Dict, Any
 from pydantic import BaseModel
-from app.modules.chat.schemas import VisualAnalysis
+from app.modules.chat.schemas import AIExecutionMetrics, VisualAnalysis
+
+
+class ChatProvidersUnavailable(RuntimeError):
+    def __init__(self, metrics: AIExecutionMetrics):
+        super().__init__("Sohbet sağlayıcıları yanıt veremedi.")
+        self.metrics = metrics
 
 
 class QuotaExceededError(Exception):

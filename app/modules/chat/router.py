@@ -1,5 +1,6 @@
 from typing import Optional
 from pathlib import Path
+import logging
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -7,6 +8,7 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.modules.chat.schemas import (
+    AIExecutionMetrics,
     ChatMessageRequest,
     ChatMultipartMessageRequest,
     ChatMessageResponse,
@@ -16,6 +18,7 @@ from app.modules.chat.schemas import (
     ChatDeleteResponse,
 )
 from app.modules.chat.service import ChatService
+from app.modules.chat.providers.base import ChatProvidersUnavailable
 from app.modules.chat.supabase_service import SupabaseService
 from app.modules.chat.image_utils import ImageValidationError, validate_chat_image
 
@@ -23,6 +26,7 @@ router = APIRouter(
     prefix="/chat",
     tags=["Hakkım Var (Tüketici Hakları AI Asistanı)"],
 )
+logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -43,9 +47,8 @@ router = APIRouter(
         400: {"description": "İstek gövdesi, mesaj veya sohbet kimliği geçersiz."},
         413: {"description": "Görsel dosyası izin verilen boyutu aşıyor."},
         415: {"description": "İstek veya görsel biçimi desteklenmiyor."},
-        500: {
-            "description": "Tüm AI sağlayıcı havuzları tükendi veya genel bir hata oluştu.",
-        },
+        500: {"model": ChatMessageResponse, "description": "Beklenmeyen sohbet hatası."},
+        503: {"description": "Yapay zeka sağlayıcıları veya görsel saklama servisi kullanılamıyor."},
     },
     openapi_extra={
         "requestBody": {
@@ -134,26 +137,31 @@ async def send_chat_message(request: Request):
         raise HTTPException(status_code=400, detail=detail) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="İstek gövdesi okunamadı.") from exc
+    except ChatProvidersUnavailable as exc:
+        failed = ChatMessageResponse(
+            success=False,
+            response="Yapay zeka şu anda yanıt veremiyor. Lütfen biraz sonra tekrar deneyin.",
+            summary="",
+            chat_id=payload.chat_id if payload else None,
+            metrics=exc.metrics,
+        )
+        return JSONResponse(status_code=503, content=failed.model_dump(mode="json"))
     except Exception:
+        logger.error("Sohbet isteği işlenemedi.")
+        failed = ChatMessageResponse(
+            success=False,
+            response="Sohbet işlenirken bir hata oluştu. Lütfen tekrar deneyin.",
+            summary="",
+            chat_id=payload.chat_id if payload else None,
+            metrics=AIExecutionMetrics(
+                provider="none", model="none", latency_ms=0, status="failed",
+                input_tokens=0, output_tokens=0, total_tokens=0,
+                error_type="chat_processing_failed", attempts_count=0,
+            ),
+        )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={
-                "success": False,
-                "response": "Şu anda tüm yapay zeka sağlayıcılarımızın kotası dolu veya geçici bir kesinti yaşanıyor. Lütfen az sonra tekrar deneyiniz.",
-                "summary": "",
-                "chat_id": payload.chat_id if payload else None,
-                "metrics": {
-                    "provider": "none",
-                    "model": "none",
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "total_tokens": 0,
-                    "latency_ms": 0.0,
-                    "status": "failed",
-                    "error_type": "chat_processing_failed",
-                    "attempts_count": 0,
-                },
-            },
+            content=failed.model_dump(mode="json"),
         )
 
 

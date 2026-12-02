@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.modules.chat.image_utils import ImageValidationError, validate_chat_image
-from app.modules.chat.providers.base import ProviderAPIError, ProviderResult
+from app.modules.chat.providers.base import ChatProvidersUnavailable, ProviderAPIError, ProviderResult
 from app.modules.chat.providers.director import AIDirector
 from app.modules.chat.schemas import AIExecutionMetrics, ChatMessageRequest, VisualAnalysis
 from app.modules.chat.service import ChatService
@@ -86,6 +86,23 @@ class ImageValidationTests(unittest.TestCase):
 
 
 class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_provider_exhaustion_returns_503_with_metrics(self):
+        director = AIDirector()
+        director.key_pools["gemini"] = ["test-key"]
+        director.vision_models = ["test-model"]
+        failure = ProviderAPIError("Geçici hata", "gemini", "test-model", 503)
+        with patch("app.modules.chat.providers.director.GeminiProvider.generate", new=AsyncMock(side_effect=failure)):
+            with self.assertRaises(ChatProvidersUnavailable) as raised:
+                await director.execute_chat(message="Görseli incele", image_bytes=_png_bytes())
+
+        with TestClient(app) as client, patch.object(
+            ChatService, "handle_message", new=AsyncMock(side_effect=raised.exception)
+        ):
+            response = client.post("/api/v1/chat/message", json={"message": "Test"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["metrics"]["attempts_count"], 1)
+        self.assertEqual(response.json()["metrics"]["error_type"], "api_error_503")
+
     async def test_image_request_uses_gemini_vision_model(self):
         director = AIDirector()
         director.key_pools = {

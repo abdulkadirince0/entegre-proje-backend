@@ -1,9 +1,13 @@
-from fastapi import APIRouter, HTTPException, status
+import logging
+import re
+
+from fastapi import APIRouter, status
 from fastapi.responses import JSONResponse
 import httpx
 
 from app.modules.product_analysis.schemas import (
     ProductAnalysisResponse,
+    ProductAnalysisError,
     BarcodeAnalysisRequest,
 )
 from app.modules.product_analysis.service import ProductAnalysisService
@@ -12,6 +16,14 @@ router = APIRouter(
     prefix="/products",
     tags=["Ürün ve İçerik Analizi (Barkod Modülü)"],
 )
+logger = logging.getLogger(__name__)
+
+
+def _error(status_code: int, barcode: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content=ProductAnalysisError(barcode=barcode, message=message).model_dump(mode="json"),
+    )
 
 
 @router.post(
@@ -37,6 +49,18 @@ router = APIRouter(
                             "product_name": "Ülker Çikolatalı Gofret",
                             "brand": "Ülker",
                             "quantity": "36 g",
+                            "quantity_value": 36,
+                            "quantity_unit": "g",
+                            "markets": ["en:turkey"],
+                            "nutrition": {
+                                "label_basis": "100g",
+                                "label_values": {"sugars": {"value": 38, "unit": "g"}}
+                            },
+                            "source": {
+                                "name": "Open Food Facts",
+                                "product_url": "https://world.openfoodfacts.org/product/8690504135913",
+                                "missing_sections": []
+                            },
                             "images": {
                                 "front_url": "https://images.openfoodfacts.org/.../front_tr.81.400.jpg",
                                 "ingredients_url": "https://images.openfoodfacts.org/.../ingredients_tr.58.400.jpg",
@@ -51,7 +75,9 @@ router = APIRouter(
                 }
             }
         },
+        400: {"model": ProductAnalysisError, "description": "Barkod boş veya rakam dışı karakter içeriyor."},
         404: {
+            "model": ProductAnalysisError,
             "description": "Verilen barkod ile eşleşen bir ürün bulunamadı.",
             "content": {
                 "application/json": {
@@ -65,6 +91,7 @@ router = APIRouter(
             }
         },
         502: {
+            "model": ProductAnalysisError,
             "description": "Dış servis (Open Food Facts) ile iletişim kurulamadı.",
             "content": {
                 "application/json": {
@@ -77,58 +104,31 @@ router = APIRouter(
                 }
             }
         },
+        500: {"model": ProductAnalysisError, "description": "Ürün analizinde beklenmeyen sunucu hatası."},
     },
 )
 async def analyze_product(request: BarcodeAnalysisRequest):
-    barcode = request.barcode.strip()
+    barcode = "".join(request.barcode.split())
     if not barcode:
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={
-                "success": False,
-                "message": "Barkod numarası boş bırakılamaz.",
-                "barcode": "",
-                "data": None,
-            },
-        )
+        return _error(status.HTTP_400_BAD_REQUEST, "", "Barkod numarası boş bırakılamaz.")
+    if not re.fullmatch(r"[0-9]+", barcode):
+        return _error(status.HTTP_400_BAD_REQUEST, barcode, "Barkod yalnızca rakamlardan oluşmalıdır.")
 
     try:
         product_detail = await ProductAnalysisService.fetch_product_by_barcode(
             barcode=barcode,
             include_raw=request.include_raw,
         )
-    except httpx.RequestError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={
-                "success": False,
-                "message": f"Open Food Facts servisine ulaşılamadı: {str(exc)}",
-                "barcode": barcode,
-                "data": None,
-            },
-        )
-    except Exception as exc:
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={
-                "success": False,
-                "message": f"Ürün analiz edilirken bir hata oluştu: {str(exc)}",
-                "barcode": barcode,
-                "data": None,
-            },
-        )
+    except httpx.HTTPError:
+        logger.warning("Open Food Facts isteği başarısız oldu.", exc_info=True)
+        return _error(status.HTTP_502_BAD_GATEWAY, barcode, "Open Food Facts servisi geçerli bir yanıt veremedi.")
+    except Exception:
+        logger.exception("Ürün analizi başarısız oldu.")
+        return _error(status.HTTP_500_INTERNAL_SERVER_ERROR, barcode, "Ürün analiz edilirken bir hata oluştu.")
 
     # Ürün bulunamadıysa HTTP 404 döner ve success: false olur!
     if not product_detail:
-        return JSONResponse(
-            status_code=status.HTTP_404_NOT_FOUND,
-            content={
-                "success": False,
-                "message": "Bu barkoda ait ürün bulunamadı.",
-                "barcode": barcode,
-                "data": None,
-            },
-        )
+        return _error(status.HTTP_404_NOT_FOUND, barcode, "Bu barkoda ait ürün bulunamadı.")
 
     return ProductAnalysisResponse(
         success=True,
