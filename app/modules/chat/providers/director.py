@@ -177,6 +177,12 @@ class AIDirector:
                     except ProviderAPIError as api_err:
                         last_error_type = f"api_error_{api_err.status_code}"
                         last_exception_msg = str(api_err)
+                        if has_image and api_err.status_code in (503, 504):
+                            logger.warning(
+                                "Görsel modeli %s yanıt vermedi (HTTP %d); sıradaki model deneniyor.",
+                                model_name, api_err.status_code,
+                            )
+                            break
                         logger.warning(
                             f"[Yönetmen API Hatası] {provider_name} ({model_name}) hata verdi: {str(api_err)}. "
                             "Sonraki seçenek deneniyor..."

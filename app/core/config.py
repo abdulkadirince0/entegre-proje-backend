@@ -44,7 +44,8 @@ class Settings(BaseModel):
 
     # Görsel sohbet ayarları
     GEMINI_VISION_MODELS: List[str] = Field(
-        default_factory=lambda: _parse_keys("GEMINI_VISION_MODELS") or ["gemini-3.6-flash"]
+        default_factory=lambda: _parse_keys("GEMINI_VISION_MODELS")
+        or ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
     )
     CHAT_IMAGE_MAX_BYTES: int = 8 * 1024 * 1024
     CHAT_IMAGE_MAX_PIXELS: int = 24_000_000

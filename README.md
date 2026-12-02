@@ -274,7 +274,7 @@ Projedeki `supabase_schema.sql` dosyasını Supabase SQL Editöründe çalışt�
 
 Şema özel `chat-images` Storage bucket'ını ve 8 MB/MIME sınırlarını oluşturur. Görsel işlemleri için backend'de `SUPABASE_KEY` olarak Supabase `service_role` anahtarı kullanın ve anahtarı istemciye vermeyin. Sohbet API'sinde kullanıcı bazlı yetkilendirme eklenene kadar gerçek kanıt fotoğraflarıyla herkese açık ortamda kullanmayın.
 
-Görsel analizinin varsayılan modeli `gemini-3.6-flash`. Gerekirse `GEMINI_VISION_MODELS` ortam değişkenini virgülle ayrılmış model kimlikleriyle ayarlayabilirsiniz.
+Görsel analizinde önce `gemini-3.6-flash`, ardından `gemini-3.5-flash-lite` denenir. Yoğunluk veya zaman aşımı durumunda backend sıradaki modele geçer. `GEMINI_VISION_MODELS` ayarlanırsa virgülle ayrılmış özel model listesi kullanılır.
 
 ---
 

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.modules.chat.image_utils import ImageValidationError, validate_chat_image
-from app.modules.chat.providers.base import ProviderResult
+from app.modules.chat.providers.base import ProviderAPIError, ProviderResult
 from app.modules.chat.providers.director import AIDirector
 from app.modules.chat.schemas import AIExecutionMetrics, ChatMessageRequest, VisualAnalysis
 from app.modules.chat.service import ChatService
@@ -91,6 +91,31 @@ class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metrics.model, "gemini-vision-test")
         self.assertEqual(gemini_generate.await_args.kwargs["image_mime_type"], "image/png")
         groq_generate.assert_not_awaited()
+
+    async def test_vision_falls_back_after_service_unavailable_or_timeout(self):
+        for status in (503, 504):
+            with self.subTest(status=status):
+                director = AIDirector()
+                director.key_pools["gemini"] = ["first-key", "second-key"]
+                primary, fallback = "gemini-3.6-flash", "gemini-3.5-flash-lite"
+                director.vision_models = [primary, fallback]
+                result = ProviderResult(
+                    response_text="Görsel analiz edildi.",
+                    summary_text="Görsel incelendi.",
+                    provider="gemini",
+                    model=fallback,
+                )
+                generate = AsyncMock(side_effect=[
+                    ProviderAPIError("Geçici hata", "gemini", primary, status),
+                    result,
+                ])
+                with patch("app.modules.chat.providers.director.GeminiProvider.generate", new=generate):
+                    _, metrics = await director.execute_chat(
+                        message="Hasarı incele", image_bytes=_png_bytes(), image_mime_type="image/png"
+                    )
+                self.assertEqual([call.kwargs["model"] for call in generate.await_args_list], [primary, fallback])
+                self.assertEqual(metrics.model, fallback)
+                self.assertEqual(metrics.attempts_count, 2)
 
     async def test_image_is_persisted_and_returned(self):
         chat_id = "11111111-1111-1111-1111-111111111111"
