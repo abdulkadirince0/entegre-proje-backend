@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.main import app, health_check
 from app.modules.product_analysis.router import analyze_product, get_product_by_barcode_legacy
-from app.modules.product_analysis.schemas import BarcodeAnalysisRequest
+from app.modules.product_analysis.schemas import BarcodeAnalysisRequest, ProductAnalysisResponse
 from app.modules.product_analysis.service import ProductAnalysisService
 
 SAMPLE_JSON_PATH = Path(__file__).resolve().parent / "sample_product.json"
@@ -35,11 +35,19 @@ def test_openapi_schema():
     assert schema["info"]["title"] is not None
     assert "/api/v1/products/analyze" in schema["paths"]
     assert "ProductAnalysisResponse" in schema["components"]["schemas"]
-    assert "ProductDetail" in schema["components"]["schemas"]
+    components = schema["components"]["schemas"]
+    fields = components["BarcodeProductDetail"]["properties"]
+    assert set(fields) == {
+        "barcode", "product_name", "brand", "quantity", "quantity_value", "quantity_unit",
+        "categories", "images", "ingredients", "nutrition", "health_scores", "safety_alerts",
+        "raw_openfoodfacts",
+    }
+    assert {"added_sugars_100g", "added_sugars_serving"} <= components["ProductNutrition"]["properties"].keys()
     responses = schema["paths"]["/api/v1/products/analyze"]["post"]["responses"]
     assert {"400", "404", "500", "502"} <= responses.keys()
-    example = responses["200"]["content"]["application/json"]["example"]["data"]
-    assert {"source", "markets", "nutrition"} <= example.keys()
+    example = responses["200"]["content"]["application/json"]["example"]
+    ProductAnalysisResponse.model_validate(example)
+    assert {"categories", "ingredients", "nutrition", "health_scores", "safety_alerts"} <= example["data"].keys()
     print("✓ test_openapi_schema başarılı.")
 
 
@@ -161,6 +169,14 @@ async def test_post_analyze_endpoint():
         assert res.success is True
         assert res.barcode == "8690504135913"
         assert res.data.barcode == "8690504135913"
+        data = res.model_dump(mode="json")["data"]
+        assert data["images"] == mock_detail.images.model_dump(mode="json")
+        assert data["nutrition"]["added_sugars_100g"] == 38
+        assert data["health_scores"]["nutriscore_grade"] == "E"
+        assert set(data["safety_alerts"]) == {"additives", "additives_count"}
+        assert "ecoscore_grade" not in data["health_scores"]
+        assert "source" not in data
+        assert data["raw_openfoodfacts"] is None
     print("✓ test_post_analyze_endpoint başarılı.")
 
 

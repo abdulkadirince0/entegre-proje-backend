@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 import httpx
 
 from app.modules.product_analysis.schemas import (
+    BarcodeProductDetail,
     ProductAnalysisResponse,
     ProductAnalysisError,
     BarcodeAnalysisRequest,
@@ -32,8 +33,8 @@ def _error(status_code: int, barcode: str, message: str) -> JSONResponse:
     summary="Barkod Göndererek Ürün Analizi (POST)",
     description=(
         "Kamera veya barkod okuyucudan okutulan barkod numarasını alır. "
-        "Open Food Facts servisinden ürünü sorgulayarak içindekiler, besin değerleri, "
-        "sağlık puanları (Nutri-Score, NOVA), alerjenler ve yüksek çözünürlüklü görselleri temiz veri olarak döner."
+        "Open Food Facts üzerinden isim, marka, gramaj, kategoriler, fotoğraflar, "
+        "içindekiler, besin değerleri, ilave şeker, Nutri-Score, NOVA ve katkı maddelerini döner."
     ),
     responses={
         200: {
@@ -51,24 +52,36 @@ def _error(status_code: int, barcode: str, message: str) -> JSONResponse:
                             "quantity": "36 g",
                             "quantity_value": 36,
                             "quantity_unit": "g",
-                            "markets": ["en:turkey"],
+                            "categories": ["Çikolata"],
                             "nutrition": {
                                 "label_basis": "100g",
+                                "energy_kcal_100g": 543,
+                                "sugars_100g": 38,
+                                "added_sugars_100g": 38,
+                                "added_sugars_serving": 13.7,
                                 "label_values": {"sugars": {"value": 38, "unit": "g"}}
                             },
-                            "source": {
-                                "name": "Open Food Facts",
-                                "product_url": "https://world.openfoodfacts.org/product/8690504135913",
-                                "missing_sections": []
+                            "ingredients": {
+                                "raw_text": "Şeker, buğday unu, bitkisel yağlar",
+                                "items": ["Şeker", "Buğday unu", "Bitkisel yağlar"]
                             },
                             "images": {
                                 "front_url": "https://images.openfoodfacts.org/.../front_tr.81.400.jpg",
                                 "ingredients_url": "https://images.openfoodfacts.org/.../ingredients_tr.58.400.jpg",
-                                "nutrition_url": "https://images.openfoodfacts.org/.../nutrition_tr.11.400.jpg"
+                                "nutrition_url": "https://images.openfoodfacts.org/.../nutrition_tr.11.400.jpg",
+                                "packaging_url": None,
+                                "thumbnail_url": None,
+                                "all_images": {}
                             },
                             "health_scores": {
                                 "nutriscore_grade": "E",
-                                "nutriscore_description": "Çok düşük besin kalitesi"
+                                "nutriscore_description": "Çok düşük besin kalitesi",
+                                "nova_group": 4,
+                                "nova_description": "Aşırı işlenmiş gıda"
+                            },
+                            "safety_alerts": {
+                                "additives": [],
+                                "additives_count": 0
                             }
                         }
                     }
@@ -134,7 +147,7 @@ async def analyze_product(request: BarcodeAnalysisRequest):
         success=True,
         message="Ürün bilgileri başarıyla getirildi ve analiz edildi.",
         barcode=barcode,
-        data=product_detail,
+        data=BarcodeProductDetail.model_validate(product_detail, from_attributes=True),
     )
 
 

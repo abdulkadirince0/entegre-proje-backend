@@ -102,8 +102,8 @@ class NutriScoreBreakdown(BaseModel):
     components: Optional[Dict[str, Any]] = Field(None, description="Puan hesaplama bileşenleri listesi")
 
 
-class ProductHealthScores(BaseModel):
-    """Uluslararası gıda sağlık, işlenmişlik ve çevre etki puanları."""
+class BarcodeHealthScores(BaseModel):
+    """Nutri-Score ve NOVA gıda işlenme grubu."""
     nutriscore_grade: Optional[str] = Field(None, description="Nutri-Score Harfi (A, B, C, D, E)")
     nutriscore_score: Optional[int] = Field(None, description="Nutri-Score Sayısal Puanı")
     nutriscore_description: Optional[str] = Field(None, description="Nutri-Score Türkçe açıklaması")
@@ -111,19 +111,25 @@ class ProductHealthScores(BaseModel):
     
     nova_group: Optional[int] = Field(None, description="NOVA İşlenmişlik Derecesi (1: İşlenmemiş, 4: Aşırı İşlenmiş)")
     nova_description: Optional[str] = Field(None, description="NOVA sınıflandırması Türkçe açıklaması")
-    
+
+
+class ProductHealthScores(BarcodeHealthScores):
+    """Beslenme, işlenmişlik ve çevre etki puanları."""
     ecoscore_grade: Optional[str] = Field(None, description="Eco-Score Çevre Puanı Harfi (A, B, C, D, E)")
     ecoscore_score: Optional[int] = Field(None, description="Eco-Score Sayısal Değeri (0-100)")
     ecoscore_description: Optional[str] = Field(None, description="Eco-Score Türkçe açıklaması")
     ecoscore_data: Optional[Dict[str, Any]] = Field(None, description="Çevresel etki ve karbon ayak izi detayları")
 
 
-class ProductSafetyAlerts(BaseModel):
+class BarcodeAdditives(BaseModel):
+    additives: List[str] = Field(default_factory=list, description="Kaynakta bildirilen katkı maddeleri (E-kodları ve isimleri)")
+    additives_count: int = Field(0, description="Kaynakta listelenen katkı maddesi sayısı")
+
+
+class ProductSafetyAlerts(BarcodeAdditives):
     """Tüketici sağlığı için kritik alerjenler, iz miktardakiler ve katkı maddeleri."""
     allergens: List[str] = Field(default_factory=list, description="İçerdiği alerjenler (Örn: Süt, Gluten, Soya)")
     traces: List[str] = Field(default_factory=list, description="Eser miktarda bulunabilecek maddeler (Örn: Fındık, Fıstık)")
-    additives: List[str] = Field(default_factory=list, description="İçerdiği katkı maddeleri (E-kodları ve isimleri)")
-    additives_count: int = Field(0, description="Katkı maddesi sayısı")
     allergens_declared: Optional[str] = Field(None, description="Kaynakta yer alan alerjen beyanı")
     traces_declared: Optional[str] = Field(None, description="Kaynakta yer alan eser miktar beyanı")
 
@@ -180,6 +186,24 @@ class ProductDetail(BaseModel):
     raw_openfoodfacts: Optional[Dict[str, Any]] = Field(None, description="İstendiği takdirde Open Food Facts'in tüm filtrelenmemiş 240+ ham alanını içeren obje")
 
 
+class BarcodeProductDetail(BaseModel):
+    """Barkod ekranında gösterilen ürün bilgileri."""
+
+    barcode: str
+    product_name: str
+    brand: Optional[str] = None
+    quantity: Optional[str] = Field(None, description="Etiketteki net miktar veya gramaj")
+    quantity_value: Optional[float] = None
+    quantity_unit: Optional[str] = None
+    categories: List[str]
+    images: ProductImages
+    ingredients: ProductIngredients
+    nutrition: ProductNutrition
+    health_scores: BarcodeHealthScores
+    safety_alerts: BarcodeAdditives
+    raw_openfoodfacts: Optional[Dict[str, Any]] = Field(None, description="include_raw=true istenirse kaynak ürün kaydı")
+
+
 class BarcodeAnalysisRequest(BaseModel):
     """Frontend'den gelen barkod sorgulama isteği."""
     barcode: str = Field(..., examples=["8690504135913"], description="Rakam dizisi. Başındaki sıfırları korumak için metin olarak gönderin.")
@@ -191,7 +215,7 @@ class ProductAnalysisResponse(BaseModel):
     success: bool = Field(..., description="İşlem başarılı mı?")
     message: str = Field(..., description="Durum mesajı")
     barcode: str = Field(..., description="Sorgulanan barkod numarası")
-    data: Optional[ProductDetail] = Field(None, description="Ayıklanmış ve temizlenmiş ürün verisi (Bulunamazsa null)")
+    data: BarcodeProductDetail = Field(..., description="Barkod ekranı için ürün verisi")
 
 
 class ProductAnalysisError(BaseModel):

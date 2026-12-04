@@ -57,7 +57,7 @@ Content-Type: application/json
 
 > **İpucu:** Eğer Open Food Facts'in 240+ ham alanının hiçbir filtreden geçmemiş orijinal halini de görmek isterseniz `"include_raw": true` gönderebilirsiniz. Bu durumda tüm orijinal veri `data.raw_openfoodfacts` altında gelecektir.
 
-Standart yanıtta `data.nutrition.label_values` etiket değerlerini orijinal birimleriyle, `data.source` kaynak bağlantısını ve eksik bölümleri, `data.markets` satış ülkesi etiketlerini içerir. Ayrıca miktar ve porsiyon birimleri, alerjen ve eser miktar beyanları ile ambalaj ve geri dönüşüm bilgileri kaynakta varsa döner. Boş alerjen listesi ürünün alerjen içermediğini göstermez.
+Standart yanıt ürün adı, marka, gramaj, kategori, fotoğraflar, içindekiler, besin değerleri, Nutri-Score, NOVA işlenme grubu ve katkı maddelerini içerir. Kaynakta ilave şeker değeri varsa `data.nutrition.added_sugars_100g` ve `data.nutrition.added_sugars_serving` alanlarında görünür. Eksik değer `null` olarak döner.
 
 #### Yanıt Durum Kodları:
 - **`400 Bad Request`**: Barkod boş veya rakam dışı karakter içeriyor.
@@ -65,8 +65,6 @@ Standart yanıtta `data.nutrition.label_values` etiket değerlerini orijinal bir
 - **`404 Not Found`**: Bu barkoda ait ürün bulunamadı (`success: false`).
 - **`502 Bad Gateway`**: Dış servis (Open Food Facts) yanıt vermedi (`success: false`).
 - **`500 Internal Server Error`**: Beklenmeyen analiz hatası.
-
-`origin_country` eski istemciler için satış ülkelerinin kaynak metnini korur. Satış ülkeleri için `markets`, menşe için `origin_label` veya `origins` alanlarını kullanın.
 
 ---
 
@@ -87,19 +85,20 @@ Standart yanıtta `data.nutrition.label_values` etiket değerlerini orijinal bir
     "product_name": "ülker çikolata",
     "brand": "Ülker",
     "quantity": "36 g",
+    "quantity_value": 36,
+    "quantity_unit": "g",
     "categories": [
       "Stuffed Wafers",
       "Candy Chocolate Bars",
       "Chocolate Biscuity Bars"
     ],
-    "origin_country": "Türkiye",
-    "manufacturing_places": null,
     "images": {
       "front_url": "https://images.openfoodfacts.org/images/products/869/050/413/5913/front_tr.81.400.jpg",
       "ingredients_url": "https://images.openfoodfacts.org/images/products/869/050/413/5913/ingredients_tr.58.400.jpg",
       "nutrition_url": "https://images.openfoodfacts.org/images/products/869/050/413/5913/nutrition_tr.11.400.jpg",
       "packaging_url": null,
-      "thumbnail_url": null
+      "thumbnail_url": null,
+      "all_images": {}
     },
     "nutrition": {
       "serving_size": "1 serving (36 g)",
@@ -113,6 +112,8 @@ Standart yanıtta `data.nutrition.label_values` etiket değerlerini orijinal bir
       "carbohydrates_serving": 20.9,
       "sugars_100g": 38.0,
       "sugars_serving": 13.7,
+      "added_sugars_100g": 38,
+      "added_sugars_serving": 13.7,
       "fiber_100g": 2.4,
       "fiber_serving": 0.864,
       "proteins_100g": 6.5,
@@ -146,26 +147,11 @@ Standart yanıtta `data.nutrition.label_values` etiket değerlerini orijinal bir
       "nutriscore_score": null,
       "nutriscore_description": "Çok düşük besin kalitesi (Sık veya fazla tüketilmesi önerilmez)",
       "nova_group": 4,
-      "nova_description": "Aşırı işlenmiş gıda (Ultra-işlenmiş gıda, endüstriyel katkılar içerir)",
-      "ecoscore_grade": "B",
-      "ecoscore_score": null,
-      "ecoscore_description": "Düşük çevresel etki"
+      "nova_description": "Aşırı işlenmiş gıda"
     },
     "safety_alerts": {
-      "allergens": [
-        "Gluten",
-        "Süt / Laktoz"
-      ],
-      "traces": [
-        "Fındık ve Fıstık"
-      ],
-      "additives": []
-    },
-    "certifications": {
-      "labels": [
-        "Pure Cocoa Butter"
-      ],
-      "packaging_materials": []
+      "additives": [],
+      "additives_count": 0
     }
   }
 }
@@ -183,7 +169,10 @@ Standart yanıtta `data.nutrition.label_values` etiket değerlerini orijinal bir
 | **Besin Tablosu Fotoğrafı** | `data.images.nutrition_url` | Orijinal besin tablosu fotoğrafı |
 | **Nutri-Score Rozeti** | `data.health_scores.nutriscore_grade` | 'A', 'B', 'C', 'D', 'E' harfli badge |
 | **Trafik Işıkları (Riskler)** | `data.nutrition.levels` | Şeker, Tuz, Yağ için `color` ('red', 'yellow', 'green') ve `label_tr` |
-| **Alerjen Uyarı Kutucukları** | `data.safety_alerts.allergens` | Süt, Gluten vb. kırmızı chip'ler |
+| **Gramaj ve kategori** | `data.quantity` / `data.categories` | Etiketteki net miktar ve kategori listesi |
+| **İlave şeker** | `data.nutrition.added_sugars_100g` / `added_sugars_serving` | 100 g ve porsiyon başına bildirilen gram |
+| **Gıda işleme** | `data.health_scores.nova_group` | NOVA grubu (1–4) |
+| **Katkı maddeleri** | `data.safety_alerts.additives` | Kaynakta listelenen katkı maddeleri |
 | **Palm Yağı / Vegan Uyarıları** | `data.ingredients.has_palm_oil` / `is_vegan` | Boolean değerlerine göre ikon/uyarı rozeti |
 
 ---
