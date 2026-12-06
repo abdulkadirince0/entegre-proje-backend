@@ -257,17 +257,6 @@ Kayıtlı Gemini, Groq ve OpenRouter anahtarlarının havuz durumunu listeler.
 
 ---
 
-## Tüketici işlemleri
-
-`/api/v1/consumer-actions` altında `POST /contact-form` satıcı mesajı, `POST /generate-document` iade, ayıplı mal, şikâyet veya başvuru taslağı hazırlar. Mesaj taslağı istenirse bir e-posta uygulamasında açılır. `POST /calculate-refund` ödenen tutar, indirim yüzdesi ve önceki iadeler üzerinden bir tutar hesaplar.
-
-Takip ve kanıt uç noktalarını kullanmadan önce Supabase SQL Editor'da `supabase_consumer_actions.sql` dosyasını uygulayın. Mevcut sunucu kapsamlı `SUPABASE_URL` ve `SUPABASE_KEY` değerleri kullanılır. `POST /cases` yanıtındaki erişim anahtarı ilk yanıtta verilir. İstemci anahtarı güvenli şekilde saklar ve o dosyanın isteklerinde `Authorization: Bearer <access_token>` başlığını kullanır.
-
-- `GET/PATCH /cases/{case_id}` takip durumunu, referansı, başvuru ve takip tarihlerini yönetir.
-- `GET /cases/{case_id}/start-application` hazırlık listesi ve resmî TÜBİS bağlantısını verir. Takip durumu kullanıcı tarafından güncellenir.
-- `POST /cases/{case_id}/evidence?kind=receipt&filename=fis.pdf` dosyayı ham istek gövdesinde alır. PDF ve JPEG/PNG/WebP desteklenir. Dosya üst sınırı 8 MB'dir.
-- `GET /cases/{case_id}/evidence` kanıtları listeler. Listenin döndürdüğü kanıt kimliğiyle `GET /cases/{case_id}/evidence/{evidence_id}` dosyayı indirir.
-
 ## 🗄️ Supabase Veritabanı Kurulumu
 Projedeki `supabase_schema.sql` dosyasını Supabase SQL Editöründe çalıştırarak şu tabloları oluşturabilirsiniz:
 * **`chats`**: Sohbet başlığı, kullanıcı ID'si ve `summary` (hafıza) sütunu.
