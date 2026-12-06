@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import time
 import httpx
 from typing import Optional, Dict, Any
@@ -171,7 +172,9 @@ class GeminiProvider:
         visual_analysis = None
         if image_bytes:
             try:
-                visual_analysis = VisualAnalysis.model_validate(json.loads(raw_text)["analysis"])
+                cleaned_raw = re.sub(r"^```(?:json)?\s*", "", raw_text.strip(), flags=re.IGNORECASE)
+                cleaned_raw = re.sub(r"\s*```$", "", cleaned_raw).strip()
+                visual_analysis = VisualAnalysis.model_validate(json.loads(cleaned_raw)["analysis"])
                 if not parsed["response"]:
                     raise ValueError("Missing chat response")
             except (ValueError, ValidationError, KeyError, TypeError) as exc:
@@ -183,6 +186,7 @@ class GeminiProvider:
         return ProviderResult(
             response_text=parsed["response"],
             summary_text=parsed["summary"],
+            action=parsed["action"],
             provider="gemini",
             model=model,
             input_tokens=input_tokens,

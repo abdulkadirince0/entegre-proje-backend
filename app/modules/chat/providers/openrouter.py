@@ -82,10 +82,10 @@ class OpenRouterProvider:
         total_tokens = usage.get("total_tokens")
 
         parsed = extract_and_parse_json(raw_text, default_summary=summary)
-
         return ProviderResult(
             response_text=parsed["response"],
             summary_text=parsed["summary"],
+            action=parsed["action"],
             provider="openrouter",
             model=model,
             input_tokens=input_tokens,

@@ -182,6 +182,7 @@ class ChatService:
             success=True,
             response=result.response_text,
             summary=result.summary_text,
+            action=result.action,
             metrics=metrics,
             chat_id=chat_id,
             attachments=attachments,

@@ -1,8 +1,10 @@
 import json
 import re
 from typing import Optional, Dict, Any
-from pydantic import BaseModel
-from app.modules.chat.schemas import AIExecutionMetrics, VisualAnalysis
+from pydantic import BaseModel, TypeAdapter
+from app.modules.chat.schemas import AIExecutionMetrics, VisualAnalysis, ChatAction
+
+_CHAT_ACTION_ADAPTER = TypeAdapter(ChatAction)
 
 
 class ChatProvidersUnavailable(RuntimeError):
@@ -40,12 +42,27 @@ class ProviderResult(BaseModel):
     total_tokens: Optional[int] = None
     latency_ms: float = 0.0
     visual_analysis: Optional[VisualAnalysis] = None
+    action: Optional[ChatAction] = None
 
 
-def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, str]:
+def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, Any]:
     """Modelden dönen metni akıllıca JSON olarak ayrıştırır; markdown bloklarını temizler."""
     if not text:
-        return {"response": "", "summary": default_summary}
+        return {"response": "", "summary": default_summary, "action": None}
+
+    def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
+        action = data.get("action")
+        normalized_action = None
+        if isinstance(action, dict):
+            try:
+                normalized_action = _CHAT_ACTION_ADAPTER.validate_python(action).model_dump()
+            except Exception:
+                normalized_action = None
+        return {
+            "response": str(data.get("response", "")).strip(),
+            "summary": str(data.get("summary", default_summary)).strip(),
+            "action": normalized_action,
+        }
 
     cleaned = text.strip()
     # Markdown kod bloklarını temizle (```json ... ``` veya ``` ... ```)
@@ -57,10 +74,7 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, st
     try:
         data = json.loads(cleaned)
         if isinstance(data, dict):
-            return {
-                "response": str(data.get("response", "")).strip(),
-                "summary": str(data.get("summary", default_summary)).strip()
-            }
+            return normalize(data)
     except Exception:
         pass
 
@@ -70,15 +84,13 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, st
         try:
             data = json.loads(match.group(0))
             if isinstance(data, dict):
-                return {
-                    "response": str(data.get("response", "")).strip(),
-                    "summary": str(data.get("summary", default_summary)).strip()
-                }
+                return normalize(data)
         except Exception:
             pass
 
     # 3. Model JSON formatına uymadıysa düz metni cevap olarak kabul et, özeti koru
     return {
         "response": cleaned,
-        "summary": default_summary
+        "summary": default_summary,
+        "action": None,
     }

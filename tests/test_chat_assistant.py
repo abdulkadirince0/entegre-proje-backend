@@ -58,6 +58,21 @@ def test_json_extractor():
     p4 = extract_and_parse_json(raw4, default_summary="Eski özet")
     assert p4["response"] == "Sadece düz metin cevap"
     assert p4["summary"] == "Eski özet"
+    assert p4["action"] is None
+
+    # 5. Şirket iletişim aksiyonu
+    raw5 = '{"response": "Şirketle iletişime geçebilirsiniz.", "summary": "İletişim e-postası hazırlandı.", "action": {"type": "contact_form", "company": "Örnek A.Ş.", "domain": "example.com", "email": "destek@example.com", "subject": "Ayıplı ürün şikayeti", "body": "Merhaba,", "contacts": {"web": "https://example.com", "phone": null, "whatsapp": null, "email": "destek@example.com"}}}'
+    p5 = extract_and_parse_json(raw5)
+    assert p5["action"]["type"] == "contact_form"
+    assert p5["action"]["company"] == "Örnek A.Ş."
+    assert p5["action"]["domain"] == "example.com"
+
+    # 6. Kullanıcıdan ek bilgi isteyen input aksiyonu
+    raw6 = '{"response": "İletişim metnini hazırlamam için birkaç bilgi gerekli.", "summary": "Kullanıcıdan satın alma tarihi ve fatura durumu istendi.", "action": {"type": "input", "fields": [{"name": "purchase_date", "label": "Satın alma tarihi", "placeholder": "Örn. 15 Kasım 2026"}, {"name": "has_invoice", "label": "Faturanız var mı?", "placeholder": "Evet veya hayır"}]}}'
+    p6 = extract_and_parse_json(raw6)
+    assert p6["action"]["type"] == "input"
+    assert p6["action"]["fields"][0]["name"] == "purchase_date"
+    assert p6["action"]["fields"][1]["label"] == "Faturanız var mı?"
     print("✓ test_json_extractor başarılı.")
 
 

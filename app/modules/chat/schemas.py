@@ -1,4 +1,4 @@
-from typing import Annotated, Optional, List, Dict, Any
+from typing import Annotated, Optional, List, Dict, Any, Literal, Union
 from fastapi import UploadFile
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from pydantic.json_schema import SkipJsonSchema
@@ -67,11 +67,55 @@ class ChatMultipartMessageRequest(ChatContextFields):
     )
 
 
+class ContactChannels(BaseModel):
+    """Şirketle iletişim kurulabilecek doğrulanmış kanal bilgileri."""
+    web: Optional[str] = Field(None, description="Şirket web sitesi veya iletişim sayfası")
+    phone: Optional[str] = Field(None, description="Telefon numarası")
+    whatsapp: Optional[str] = Field(None, description="WhatsApp iletişim adresi veya numarası")
+    email: Optional[str] = Field(None, description="Şirket e-posta adresi")
+
+
+class ContactFormAction(BaseModel):
+    """Kullanıcıya hazırlanan şirket iletişim e-postası aksiyonu."""
+    type: Literal["contact_form"] = "contact_form"
+    company: str = Field(..., min_length=1, description="İletişime geçilecek şirket adı")
+    domain: Optional[str] = Field(
+        None,
+        description="Şirketin doğrulanmış alan adı; protokol ve yol içermeyen biçimde (ör. example.com)",
+    )
+    email: str = Field(..., min_length=1, description="Alıcı e-posta adresi")
+    subject: str = Field(..., min_length=1, description="E-posta konusu")
+    body: str = Field(..., min_length=1, description="Hazırlanan e-posta metni")
+    contacts: Optional[ContactChannels] = Field(None, description="Ek doğrulanmış iletişim kanalları")
+
+
+class InputField(BaseModel):
+    name: str = Field(..., min_length=1, description="Alan için benzersiz snake_case anahtar")
+    label: str = Field(..., min_length=1, description="Kullanıcıya gösterilecek alan etiketi")
+    placeholder: str = Field(..., min_length=1, description="Kullanıcıya yol gösterecek örnek veya ipucu")
+
+
+class InputAction(BaseModel):
+    """Yanıt veya işlem için kullanıcıdan gerekli ek bilgileri toplama aksiyonu."""
+    type: Literal["input"] = "input"
+    fields: List[InputField] = Field(..., min_length=1, description="Kullanıcıdan istenecek alanlar")
+
+
+ChatAction = Annotated[
+    Union[ContactFormAction, InputAction],
+    Field(discriminator="type"),
+]
+
+
 class ChatMessageResponse(BaseModel):
     """Hakkım Var asistanının kullanıcıya yanıtı ve güncellenmiş hafıza."""
     success: bool = Field(True, description="İşlem başarılı mı?")
     response: str = Field(..., description="Kullanıcıya gösterilecek asistan yanıtı")
     summary: str = Field(..., description="Güncellenmiş sohbet özeti (backend tarafından Supabase'de saklanır)")
+    action: Optional[ChatAction] = Field(
+        None,
+        description="Kullanıcıdan ek bilgi isteyen input veya şirket iletişim formu aksiyonu",
+    )
     metrics: AIExecutionMetrics = Field(..., description="İstek telemetri ve token metrikleri")
     chat_id: Optional[str] = Field(None, description="İlgili sohbet ID")
     attachments: List["AttachmentItem"] = Field(
