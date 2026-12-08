@@ -55,6 +55,7 @@ class Settings(BaseModel):
     # Supabase (Opsiyonel backend doğrudan veritabanı bağlantısı)
     SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
     SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "")
+    SUPABASE_AUTH_PUBLIC_KEY: str = os.getenv("SUPABASE_AUTH_PUBLIC_KEY", "")
 
 
 settings = Settings()

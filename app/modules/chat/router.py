@@ -1,12 +1,13 @@
-from typing import Optional
+from typing import Annotated, Optional
 from pathlib import Path
 import logging
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from app.core.config import settings
+from app.modules.auth.router import require_user_id
 from app.modules.chat.schemas import (
     AIExecutionMetrics,
     ChatMessageRequest,
@@ -27,6 +28,7 @@ router = APIRouter(
     tags=["Hakkım Var (Tüketici Hakları AI Asistanı)"],
 )
 logger = logging.getLogger(__name__)
+CurrentUser = Annotated[str, Depends(require_user_id)]
 
 
 @router.post(
@@ -62,7 +64,7 @@ logger = logging.getLogger(__name__)
         }
     },
 )
-async def send_chat_message(request: Request):
+async def send_chat_message(request: Request, user_id: CurrentUser):
     payload = None
     image_bytes = None
     image_mime_type = None
@@ -114,12 +116,13 @@ async def send_chat_message(request: Request):
                     detail="Content-Type application/json veya multipart/form-data olmalıdır.",
                 )
 
-        if image_bytes and payload.chat_id:
+        if payload.chat_id is not None:
             if not SupabaseService.is_valid_uuid(payload.chat_id):
                 raise HTTPException(400, "Geçersiz sohbet kimliği.")
 
         response = await ChatService.handle_message(
             payload,
+            user_id=user_id,
             image_bytes=image_bytes,
             image_mime_type=image_mime_type,
             image_file_name=image_file_name,
@@ -202,29 +205,20 @@ def _validate_chat_access(chat_id: Optional[str] = None) -> Optional[JSONRespons
     response_model=ChatListResponse,
     summary="Sohbet Listesini Getir (GET)",
     description=(
-        "Supabase `chats` tablosundaki sohbet kayıtlarını en son güncellenenden başlayarak listeler. "
-        "İsteğe bağlı `user_id` sorgu parametresi ile belirli bir kullanıcıya ait sohbetler filtrelenebilir."
+        "Giriş yapan kullanıcının sohbetlerini en son güncellenenden başlayarak listeler."
     ),
     responses={
         503: {"description": "Supabase yapılandırması tanımlı değil."},
     },
 )
 async def list_chats(
-    user_id: Optional[str] = Query(None, description="Filtrelemek için kullanıcı UUID'si (opsiyonel)"),
+    user_id: CurrentUser,
     limit: int = Query(50, ge=1, le=200, description="Getirilecek maksimum sohbet sayısı"),
     offset: int = Query(0, ge=0, description="Sayfalama başlangıç sırası"),
 ):
     err = _validate_chat_access()
     if err:
         return err
-    if user_id and not SupabaseService.is_valid_uuid(user_id):
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={
-                "success": False,
-                "message": "Geçersiz user_id formatı (UUID olmalıdır).",
-            },
-        )
     return await ChatService.list_chats(user_id=user_id, limit=limit, offset=offset)
 
 
@@ -239,11 +233,11 @@ async def list_chats(
         503: {"description": "Supabase yapılandırması tanımlı değil."},
     },
 )
-async def get_chat_messages(chat_id: str):
+async def get_chat_messages(chat_id: str, user_id: CurrentUser):
     err = _validate_chat_access(chat_id=chat_id)
     if err:
         return err
-    result = await ChatService.get_chat_messages(chat_id)
+    result = await ChatService.get_chat_messages(chat_id, user_id=user_id)
     if not result:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -269,11 +263,11 @@ async def get_chat_messages(chat_id: str):
         503: {"description": "Supabase yapılandırması tanımlı değil."},
     },
 )
-async def delete_chat(chat_id: str):
+async def delete_chat(chat_id: str, user_id: CurrentUser):
     err = _validate_chat_access(chat_id=chat_id)
     if err:
         return err
-    result = await ChatService.delete_chat(chat_id)
+    result = await ChatService.delete_chat(chat_id, user_id=user_id)
     if not result:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,

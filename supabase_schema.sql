@@ -113,22 +113,18 @@ CREATE TRIGGER set_message_sequence_trigger
     FOR EACH ROW
     EXECUTE FUNCTION public.set_message_sequence();
 
--- Tabloları genel erişime ve RLS kullanımına aç
+-- Sohbet verilerini backend rolüne sınırla
 ALTER TABLE public.chats ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ai_request_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.attachments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.attachment_analyses ENABLE ROW LEVEL SECURITY;
 
--- Anonim/Public erişim politikaları (Frontend ve Backend rahat çalışabilsin)
 DROP POLICY IF EXISTS "Allow public read/write on chats" ON public.chats;
-CREATE POLICY "Allow public read/write on chats" ON public.chats FOR ALL USING (true);
 
 DROP POLICY IF EXISTS "Allow public read/write on messages" ON public.messages;
-CREATE POLICY "Allow public read/write on messages" ON public.messages FOR ALL USING (true);
 
 DROP POLICY IF EXISTS "Allow public read/write on ai_logs" ON public.ai_request_logs;
-CREATE POLICY "Allow public read/write on ai_logs" ON public.ai_request_logs FOR ALL USING (true);
 
 DROP POLICY IF EXISTS "Allow public read/write on attachments" ON public.attachments;
 DROP POLICY IF EXISTS "Allow public read/write on attachment analyses" ON public.attachment_analyses;
@@ -149,10 +145,9 @@ ON CONFLICT (id) DO UPDATE SET
 
 DROP POLICY IF EXISTS "Allow phase1 chat image access" ON storage.objects;
 
--- Rol yetkileri (anon ve authenticated rollerinin tablolara erişebilmesi için)
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.chats, public.messages, public.ai_request_logs TO anon, authenticated, service_role;
-REVOKE ALL ON TABLE public.attachments, public.attachment_analyses FROM anon, authenticated;
-GRANT ALL ON TABLE public.attachments, public.attachment_analyses TO service_role;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA public TO service_role;
+REVOKE ALL ON TABLE public.chats, public.messages, public.ai_request_logs,
+    public.attachments, public.attachment_analyses FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.chats, public.messages, public.ai_request_logs,
+    public.attachments, public.attachment_analyses TO service_role;
 

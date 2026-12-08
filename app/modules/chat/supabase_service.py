@@ -55,12 +55,12 @@ class SupabaseService:
         return settings.SUPABASE_URL.rstrip("/").removesuffix("/rest/v1")
 
     @classmethod
-    async def get_chat(cls, chat_id: str) -> Optional[Dict[str, Any]]:
+    async def get_chat(cls, chat_id: str, *, user_id: str) -> Optional[Dict[str, Any]]:
         """Sohbeti ID'ye göre getirir (Güncel summary'yi almak için)."""
-        if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
+        if not cls.is_configured() or not cls.is_valid_uuid(chat_id) or not cls.is_valid_uuid(user_id):
             return None
 
-        url = f"{cls._clean_base_url()}/chats?id=eq.{chat_id}&select=*"
+        url = f"{cls._clean_base_url()}/chats?id=eq.{chat_id}&user_id=eq.{user_id}&select=*"
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(url, headers=cls._get_headers())
@@ -75,9 +75,9 @@ class SupabaseService:
         return None
 
     @classmethod
-    async def create_chat(cls, title: Optional[str] = None, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    async def create_chat(cls, *, user_id: str, title: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Yeni bir sohbet kaydı oluşturur ve oluşturulan kaydı döner."""
-        if not cls.is_configured():
+        if not cls.is_configured() or not cls.is_valid_uuid(user_id):
             return None
 
         url = f"{cls._clean_base_url()}/chats"
@@ -85,8 +85,7 @@ class SupabaseService:
             "title": (title or "Yeni Danışma")[:100],
             "summary": "",
         }
-        if user_id:
-            payload["user_id"] = user_id
+        payload["user_id"] = user_id
 
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
@@ -382,17 +381,16 @@ class SupabaseService:
     @classmethod
     async def list_chats(
         cls,
-        user_id: Optional[str] = None,
+        user_id: str,
         limit: int = 50,
         offset: int = 0,
     ) -> List[Dict[str, Any]]:
         """Supabase chats tablosundaki sohbetleri güncellenme sırasına göre listeler."""
-        if not cls.is_configured():
+        if not cls.is_configured() or not cls.is_valid_uuid(user_id):
             return []
 
         url = f"{cls._clean_base_url()}/chats?select=*&order=updated_at.desc&limit={limit}&offset={offset}"
-        if user_id:
-            url += f"&user_id=eq.{user_id}"
+        url += f"&user_id=eq.{user_id}"
 
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
@@ -448,20 +446,17 @@ class SupabaseService:
         return []
 
     @classmethod
-    async def delete_chat(cls, chat_id: str) -> bool:
+    async def delete_chat(cls, chat_id: str, *, user_id: str) -> bool:
         """Belirli bir chat_id kaydını siler (ON DELETE CASCADE ile mesajlar da silinir)."""
-        if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
+        if not cls.is_configured() or not cls.is_valid_uuid(chat_id) or not cls.is_valid_uuid(user_id):
             return False
 
-        url = f"{cls._clean_base_url()}/chats?id=eq.{chat_id}"
+        url = f"{cls._clean_base_url()}/chats?id=eq.{chat_id}&user_id=eq.{user_id}"
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.delete(url, headers=cls._get_headers())
-                if res.status_code in (200, 204):
-                    if res.status_code == 200:
-                        deleted = res.json()
-                        return len(deleted) > 0
-                    return True
+                if res.status_code == 200:
+                    return bool(res.json())
                 logger.warning(f"Supabase delete_chat hatası: {res.status_code} - {res.text}")
         except Exception as e:
             logger.error(f"Supabase delete_chat bağlantı hatası: {str(e)}")

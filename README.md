@@ -197,6 +197,19 @@ Bu modül, kullanıcıların yaşadığı ayıplı mal, cayma hakkı, garanti, i
 
 ---
 
+### Kayıt, giriş ve sohbet oturumu
+
+- `POST /api/v1/auth/register` alanları: `full_name` (ad soyad), `email`, `age` (tam sayı), `gender` ve `password` (en az 8 karakter). Profil bilgileri Supabase Auth kullanıcı meta verisine kaydedilir. E-posta doğrulaması açıksa yanıt `email_confirmation_required: true` ve `session: null` içerir.
+- `POST /api/v1/auth/login` alanları: `email` ve `password`. Başarılı yanıt `access_token`, `refresh_token`, `expires_in` ve `user` içerir.
+- Mobil istemci oturumu güvenli depolamada tutmalı ve mesaj gönderme, sohbet listesi, geçmiş ve silme isteklerine `Authorization: Bearer <access_token>` eklemelidir. Girişten sonra `GET /api/v1/chat/chats` çağrılır. Yeni sohbette `chat_id` atlanır, takip mesajlarında dönen `chat_id` kullanılır. Oturum süresi dolduğunda istemci Supabase SDK ile oturumu yenileyebilir veya giriş ekranına dönebilir. Hesap değiştirirken eski sohbet listesi ve seçili sohbet kimliği temizlenir.
+- Yeni sohbetin sahibi sunucuda doğrulanan hesabın kimliğidir. Eski sahipsiz sohbetler otomatik olarak bir hesaba atanmaz.
+
+#### Supabase kurulumu
+
+Supabase Auth'ta **Email** sağlayıcısını etkinleştirin. Backend ortamında `SUPABASE_URL` (proje URL'si), `SUPABASE_AUTH_PUBLIC_KEY` (publishable veya legacy anon anahtarı) ve mevcut sunucuya özel `SUPABASE_KEY` (service_role) ayarlanmalıdır. `SUPABASE_KEY` mobil uygulamayla paylaşılmaz. E-posta doğrulaması için Auth e-posta ve yönlendirme ayarlarını mobil giriş akışına göre yapılandırın.
+
+Mevcut Supabase projesinde `supabase_auth_migration.sql` dosyasını uygulayın. Yeni projede `supabase_schema.sql` erişim kurallarını zaten içerir. Sohbet ekranı kayıt/giriş ile birlikte yayımlanmalıdır çünkü kullanıcıya özel sohbet istekleri artık oturum gerektirir.
+
 ### 📡 Chat API Kullanımı
 
 #### Mesaj Gönderme
@@ -206,6 +219,7 @@ Metin mesajları için mevcut JSON sözleşmesi korunur:
 ```http
 POST /api/v1/chat/message
 Content-Type: application/json
+Authorization: Bearer <access_token>
 
 {
   "message": "Satın aldığım telefon 3 gün sonra arızalandı, satıcı iade almıyor. Ne yapabilirim?",
@@ -218,6 +232,7 @@ Tek görselli mesajlar `multipart/form-data` ile gönderilir. JPEG, PNG ve WebP 
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat/message \
+  -H "Authorization: Bearer <access_token>" \
   -F "message=Telefon ekranındaki hasarı inceleyebilir misin?" \
   -F "chat_id=b2c3d4e5-f6a7-..." \
   -F "image=@telefon-hasari.jpg;type=image/jpeg"

@@ -26,6 +26,8 @@ class ChatService:
     async def handle_message(
         cls,
         request: ChatMessageRequest,
+        *,
+        user_id: str,
         image_bytes: Optional[bytes] = None,
         image_mime_type: Optional[str] = None,
         image_file_name: Optional[str] = None,
@@ -39,26 +41,24 @@ class ChatService:
         message_id = None
         attachment_id = None
         storage_path = None
-        if image_bytes and not SupabaseService.is_configured():
-            raise HTTPException(503, "Görsel saklama servisi yapılandırılmamış.")
+        if not SupabaseService.is_configured():
+            raise HTTPException(503, "Sohbet depolama servisi yapılandırılmamış.")
 
         # 1. Supabase Giriş Senkronizasyonu
         if SupabaseService.is_configured():
             if chat_id:
-                chat_record = await SupabaseService.get_chat(chat_id)
+                chat_record = await SupabaseService.get_chat(chat_id, user_id=user_id)
                 if chat_record:
                     summary = chat_record.get("summary") or ""
-                elif image_bytes:
-                    raise HTTPException(404, "Görselin ekleneceği sohbet bulunamadı.")
+                else:
+                    raise HTTPException(404, "Sohbet bulunamadı.")
             else:
                 # chat_id yoksa yeni sohbet oluştur
                 title = message[:50] + ("..." if len(message) > 50 else "")
-                new_chat = await SupabaseService.create_chat(title=title)
-                if new_chat:
-                    chat_id = str(new_chat.get("id"))
-
-            if image_bytes and not chat_id:
-                raise RuntimeError("Görseli kalıcı saklamak için sohbet kaydı oluşturulamadı.")
+                new_chat = await SupabaseService.create_chat(title=title, user_id=user_id)
+                if not new_chat or not new_chat.get("id"):
+                    raise HTTPException(503, "Sohbet kaydı oluşturulamadı.")
+                chat_id = str(new_chat["id"])
 
             # Kullanıcı mesajını Supabase messages tablosuna kaydet
             if chat_id:
@@ -101,11 +101,13 @@ class ChatService:
                         await SupabaseService.delete_message(message_id)
                         raise RuntimeError("Görsel metadata kaydı oluşturulamadı; yükleme geri alındı.")
                 else:
-                    await SupabaseService.save_message(
+                    saved = await SupabaseService.save_message(
                         chat_id=chat_id,
                         role="user",
                         content=message,
                     )
+                    if not saved:
+                        raise HTTPException(503, "Mesaj kaydedilemedi.")
 
         # 2. AI Sağlayıcı Havuzu (Yönetmen) Üzerinden Yanıtı Üret
         model_summary = summary
@@ -155,10 +157,11 @@ class ChatService:
                     role="assistant",
                     content=result.response_text,
                 )
-                if attachment_record and not assistant_saved:
-                    await SupabaseService.delete_message(str(message_id))
-                    await SupabaseService.delete_chat_image(str(storage_path))
-                    raise RuntimeError("Asistan yanıtı kaydedilemedi; görselli işlem geri alındı.")
+                if not assistant_saved:
+                    if attachment_record:
+                        await SupabaseService.delete_message(str(message_id))
+                        await SupabaseService.delete_chat_image(str(storage_path))
+                    raise HTTPException(503, "Asistan yanıtı kaydedilemedi.")
                 # Sohbet hafızasını (summary) güncelle
                 await SupabaseService.update_chat_summary(
                     chat_id=chat_id,
@@ -208,19 +211,19 @@ class ChatService:
     @classmethod
     async def list_chats(
         cls,
-        user_id: Optional[str] = None,
+        user_id: str,
         limit: int = 50,
         offset: int = 0,
     ) -> ChatListResponse:
-        """Tüm sohbetleri (isteğe bağlı olarak user_id'ye göre) listeler."""
+        """Yalnızca doğrulanmış kullanıcının sohbetlerini listeler."""
         raw_chats = await SupabaseService.list_chats(user_id=user_id, limit=limit, offset=offset)
         items = [ChatItem(**row) for row in raw_chats]
         return ChatListResponse(success=True, count=len(items), chats=items)
 
     @classmethod
-    async def get_chat_messages(cls, chat_id: str) -> Optional[ChatMessagesResponse]:
+    async def get_chat_messages(cls, chat_id: str, *, user_id: str) -> Optional[ChatMessagesResponse]:
         """Sohbet varsa mesajlarını sıra numarasıyla döner; sohbet yoksa None döner."""
-        chat = await SupabaseService.get_chat(chat_id)
+        chat = await SupabaseService.get_chat(chat_id, user_id=user_id)
         if not chat:
             return None
         raw_messages = await SupabaseService.get_chat_messages(chat_id)
@@ -228,9 +231,9 @@ class ChatService:
         return ChatMessagesResponse(success=True, chat_id=chat_id, count=len(items), messages=items)
 
     @classmethod
-    async def delete_chat(cls, chat_id: str) -> Optional[ChatDeleteResponse]:
+    async def delete_chat(cls, chat_id: str, *, user_id: str) -> Optional[ChatDeleteResponse]:
         """Belirtilen sohbeti ve bağlı mesajları siler; bulunamazsa None döner."""
-        deleted = await SupabaseService.delete_chat(chat_id)
+        deleted = await SupabaseService.delete_chat(chat_id, user_id=user_id)
         if not deleted:
             return None
         return ChatDeleteResponse(

@@ -8,6 +8,9 @@ from unittest.mock import patch, AsyncMock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.main import app
+from app.modules.chat.supabase_service import SupabaseService
+
+TEST_USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 from app.modules.chat.prompts import HAKKIM_VAR_SYSTEM_PROMPT
 from app.modules.chat.schemas import ChatMessageRequest
 from app.modules.chat.router import (
@@ -144,7 +147,13 @@ async def test_chat_message_endpoint():
         message="Kıyafet aldım 2 gün sonra dikişleri attı, fişim var.",
         summary="Kullanıcı yeni kıyafet almış."
     )
-    res = await send_chat_message(req)
+    with patch.object(SupabaseService, "is_configured", return_value=True), \
+         patch.object(SupabaseService, "create_chat", new=AsyncMock(return_value={"id": TEST_USER})), \
+         patch.object(SupabaseService, "save_message", new=AsyncMock(return_value=True)), \
+         patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
+         patch.object(SupabaseService, "update_chat_summary", new=AsyncMock(return_value=True)), \
+         patch.object(SupabaseService, "log_ai_request", new=AsyncMock(return_value=True)):
+        res = await send_chat_message(req, TEST_USER)
     assert res.success is True
     assert len(res.response) > 0
     assert len(res.summary) > 0
@@ -173,7 +182,8 @@ async def test_supabase_automatic_sync():
     updated_summaries = {}
     logged_metrics = []
 
-    async def mock_get_chat(chat_id):
+    async def mock_get_chat(chat_id, *, user_id):
+        assert user_id == TEST_USER
         return {"id": chat_id, "summary": "Supabase hafızasındaki eski özet"}
 
     async def mock_save_message(chat_id, role, content):
@@ -199,7 +209,7 @@ async def test_supabase_automatic_sync():
             summary="",  # Boş gönderildi, Supabase'den otomatik çekilmeli!
             chat_id="chat-uuid-123"
         )
-        res = await ChatService.handle_message(req)
+        res = await ChatService.handle_message(req, user_id=TEST_USER)
 
         assert res.success is True
         assert res.chat_id == "chat-uuid-123"
@@ -334,38 +344,38 @@ async def test_chat_management_endpoints():
          patch.object(SupabaseService, "delete_chat", new=AsyncMock(return_value=True)):
 
         # 1. Chat listesi
-        chats_res = await list_chats(user_id=None, limit=50, offset=0)
+        chats_res = await list_chats(user_id=TEST_USER, limit=50, offset=0)
         assert chats_res.success is True
         assert chats_res.count == 1
         assert chats_res.chats[0].id == sample_chat_id
 
         # 2. Chat mesajları
-        msgs_res = await get_chat_messages(sample_chat_id)
+        msgs_res = await get_chat_messages(sample_chat_id, TEST_USER)
         assert msgs_res.success is True
         assert msgs_res.count == 2
         assert [m.sequence for m in msgs_res.messages] == [1, 2]
 
         # 3. Chat silme
-        del_res = await delete_chat(sample_chat_id)
+        del_res = await delete_chat(sample_chat_id, TEST_USER)
         assert del_res.success is True
         assert del_res.chat_id == sample_chat_id
 
         # 4. Geçersiz UUID -> 400
-        bad_msgs = await get_chat_messages("not-a-uuid")
+        bad_msgs = await get_chat_messages("not-a-uuid", TEST_USER)
         assert bad_msgs.status_code == 400
 
     # 5. Bulunamayan chat -> 404
     with patch.object(SupabaseService, "is_configured", return_value=True), \
          patch.object(SupabaseService, "get_chat", new=AsyncMock(return_value=None)), \
          patch.object(SupabaseService, "delete_chat", new=AsyncMock(return_value=False)):
-        not_found_msgs = await get_chat_messages(sample_chat_id)
+        not_found_msgs = await get_chat_messages(sample_chat_id, TEST_USER)
         assert not_found_msgs.status_code == 404
-        not_found_del = await delete_chat(sample_chat_id)
+        not_found_del = await delete_chat(sample_chat_id, TEST_USER)
         assert not_found_del.status_code == 404
 
     # 6. Supabase kapalıyken -> 503
     with patch.object(SupabaseService, "is_configured", return_value=False):
-        unconf_res = await list_chats(user_id=None, limit=50, offset=0)
+        unconf_res = await list_chats(user_id=TEST_USER, limit=50, offset=0)
         assert unconf_res.status_code == 503
 
     # 7. OpenAPI şemasında 3 yeni yolun varlığı

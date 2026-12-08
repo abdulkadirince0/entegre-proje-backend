@@ -1,9 +1,13 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.modules.product_analysis.router import router as product_router
 from app.modules.chat.router import router as chat_router
+from app.modules.auth.router import router as auth_router
 
 tags_metadata = [
     {
@@ -47,6 +51,15 @@ app.add_middleware(
 # Modüllerin Router'larını Bağla
 app.include_router(product_router, prefix="/api/v1")
 app.include_router(chat_router, prefix="/api/v1")
+app.include_router(auth_router, prefix="/api/v1")
+
+
+@app.exception_handler(RequestValidationError)
+async def redact_auth_validation_errors(request: Request, exc: RequestValidationError):
+    if request.url.path.rstrip("/") in ("/api/v1/auth/register", "/api/v1/auth/login"):
+        errors = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": errors}, headers={"Cache-Control": "no-store"})
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.get(

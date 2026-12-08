@@ -16,6 +16,15 @@ from app.modules.chat.schemas import AIExecutionMetrics, ChatMessageRequest, Vis
 from app.modules.chat.service import ChatService
 from app.modules.chat.supabase_service import SupabaseService
 from app.main import app
+from app.modules.auth.router import require_user_id
+
+TEST_USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+
+class AuthenticatedChatTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(app.dependency_overrides.pop, require_user_id, None)
+        app.dependency_overrides[require_user_id] = lambda: TEST_USER
 
 
 def _png_bytes() -> bytes:
@@ -24,7 +33,7 @@ def _png_bytes() -> bytes:
     return stream.getvalue()
 
 
-class ImageValidationTests(unittest.TestCase):
+class ImageValidationTests(AuthenticatedChatTests):
     def test_openapi_distinguishes_json_and_multipart_contracts(self):
         content = app.openapi()["paths"]["/api/v1/chat/message"]["post"]["requestBody"]["content"]
         json_schema = content["application/json"]["schema"]
@@ -86,6 +95,10 @@ class ImageValidationTests(unittest.TestCase):
 
 
 class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.addCleanup(app.dependency_overrides.pop, require_user_id, None)
+        app.dependency_overrides[require_user_id] = lambda: TEST_USER
+
     async def test_provider_exhaustion_returns_503_with_metrics(self):
         director = AIDirector()
         director.key_pools["gemini"] = ["test-key"]
@@ -221,6 +234,7 @@ class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await ChatService.handle_message(
                 ChatMessageRequest(message="Bu hasarı incele"),
+                user_id=TEST_USER,
                 image_bytes=_png_bytes(),
                 image_mime_type="image/png",
                 image_file_name="hasar.png",
