@@ -11,15 +11,15 @@ ProfileText = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 
 
 class LoginRequest(BaseModel):
-    email: Email
-    password: SecretStr = Field(min_length=1, max_length=256)
+    email: Email = Field(examples=["kullanici@gmail.com"])
+    password: SecretStr = Field(min_length=1, max_length=256, examples=["GucluSifre123!"])
 
 
 class RegisterRequest(LoginRequest):
-    full_name: ProfileText
-    age: int = Field(ge=1, le=120, strict=True)
-    gender: ProfileText
-    password: SecretStr = Field(min_length=8, max_length=256)
+    full_name: ProfileText = Field(examples=["Ahmet Yılmaz"])
+    age: int = Field(ge=1, le=120, strict=True, examples=[25])
+    gender: ProfileText = Field(examples=["belirtmek istemiyorum"])
+    password: SecretStr = Field(min_length=8, max_length=256, examples=["GucluSifre123!"])
 
 
 class AuthUser(BaseModel):
