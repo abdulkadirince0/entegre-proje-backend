@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.messages (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     chat_id UUID NOT NULL REFERENCES public.chats(id) ON DELETE CASCADE, -- İlgili sohbet ID
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),            -- 'user' veya 'assistant'
+    type TEXT NOT NULL DEFAULT 'message' CHECK (type IN ('message', 'action')),
     content TEXT NOT NULL,                                               -- Mesaj içeriği
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,                       -- Mesaj tarihi
     sequence BIGINT DEFAULT 1                                            -- Mesaj sırası (her chat için 1'den başlar, trigger ile set edilir)

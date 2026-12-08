@@ -101,8 +101,20 @@ class InputAction(BaseModel):
     fields: List[InputField] = Field(..., min_length=1, description="Kullanıcıdan istenecek alanlar")
 
 
+class FlowchartStep(BaseModel):
+    title: str = Field(..., min_length=1, description="Akış adımının kısa başlığı")
+    description: str = Field(..., min_length=1, description="Akış adımının açıklaması")
+
+
+class FlowchartAction(BaseModel):
+    """Arayüzde adım adım gösterilecek sıralı akış şeması aksiyonu."""
+    type: Literal["flowchart"] = "flowchart"
+    title: str = Field(..., min_length=1, description="Akış şemasının başlığı")
+    steps: List[FlowchartStep] = Field(..., min_length=2, description="Sıralı akış adımları")
+
+
 ChatAction = Annotated[
-    Union[ContactFormAction, InputAction],
+    Union[ContactFormAction, InputAction, FlowchartAction],
     Field(discriminator="type"),
 ]
 
@@ -114,7 +126,7 @@ class ChatMessageResponse(BaseModel):
     summary: str = Field(..., description="Güncellenmiş sohbet özeti (backend tarafından Supabase'de saklanır)")
     action: Optional[ChatAction] = Field(
         None,
-        description="Kullanıcıdan ek bilgi isteyen input veya şirket iletişim formu aksiyonu",
+        description="Input, şirket iletişim formu veya adım adım akış şeması aksiyonu",
     )
     metrics: AIExecutionMetrics = Field(..., description="İstek telemetri ve token metrikleri")
     chat_id: Optional[str] = Field(None, description="İlgili sohbet ID")
@@ -193,9 +205,10 @@ class ChatMessageItem(BaseModel):
     id: str
     chat_id: str
     role: str
-    content: str
+    content: Union[str, Dict[str, Any]]
     created_at: str
     sequence: int
+    type: Literal["message", "action"] = "message"
     attachments: List[AttachmentItem] = Field(default_factory=list)
 
 

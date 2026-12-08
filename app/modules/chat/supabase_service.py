@@ -1,3 +1,4 @@
+import json
 import logging
 import uuid
 import httpx
@@ -150,10 +151,13 @@ class SupabaseService:
         role: str,
         content: str,
         message_id: Optional[str] = None,
+        message_type: str = "message",
     ) -> bool:
         """Kullanıcı veya asistan mesajını sohbete özel sıra numarasıyla kaydeder."""
         if not cls.is_configured() or not chat_id:
             return False
+        if message_type not in {"message", "action"}:
+            raise ValueError(f"Geçersiz mesaj türü: {message_type}")
 
         next_sequence = await cls.get_next_sequence(chat_id)
         url = f"{cls._clean_base_url()}/messages"
@@ -161,6 +165,7 @@ class SupabaseService:
             "chat_id": chat_id,
             "role": role,
             "content": content,
+            "type": message_type,
             "sequence": next_sequence,
         }
         if message_id:
@@ -438,6 +443,10 @@ class SupabaseService:
                     for attachment in attachments:
                         by_message.setdefault(str(attachment["message_id"]), []).append(attachment)
                     for message in messages:
+                        if not message.get("type"):
+                            message["type"] = "message"
+                        if message["type"] == "action":
+                            message["content"] = json.loads(message["content"])
                         message["attachments"] = by_message.get(str(message["id"]), [])
                     return messages
                 logger.warning(f"Supabase get_chat_messages hatası: {res.status_code} - {res.text}")

@@ -156,12 +156,25 @@ class ChatService:
                     chat_id=chat_id,
                     role="assistant",
                     content=result.response_text,
+                    message_type="message",
                 )
                 if not assistant_saved:
                     if attachment_record:
                         await SupabaseService.delete_message(str(message_id))
                         await SupabaseService.delete_chat_image(str(storage_path))
                     raise HTTPException(503, "Asistan yanıtı kaydedilemedi.")
+                if result.action:
+                    action_saved = await SupabaseService.save_message(
+                        chat_id=chat_id,
+                        role="assistant",
+                        content=json.dumps(
+                            result.action.model_dump(mode="json"),
+                            ensure_ascii=False,
+                        ),
+                        message_type="action",
+                    )
+                    if not action_saved:
+                        raise HTTPException(503, "Asistan aksiyonu kaydedilemedi.")
                 # Sohbet hafızasını (summary) güncelle
                 await SupabaseService.update_chat_summary(
                     chat_id=chat_id,
