@@ -210,6 +210,8 @@ Supabase Auth'ta **Email** sağlayıcısını etkinleştirin. Backend ortamında
 
 Mevcut Supabase projesinde `supabase_auth_migration.sql` dosyasını uygulayın. Yeni projede `supabase_schema.sql` erişim kurallarını zaten içerir. Sohbet ekranı kayıt/giriş ile birlikte yayımlanmalıdır çünkü kullanıcıya özel sohbet istekleri artık oturum gerektirir.
 
+`supabase_profiles.sql`, mevcut ve yeni Supabase projelerinde `public.profiles` tablosunu kurar. Auth kullanıcı kaydı ve e-posta/profil bilgisi değişiklikleri tabloya eşitlenir. Mevcut Auth hesapları da doldurulur. Oturum açan kullanıcı yalnızca kendi profilini okuyabilir ve profil değişiklikleri Supabase Auth üzerinden yapılır. Şifre Supabase Auth tarafından yönetilir.
+
 ### 📡 Chat API Kullanımı
 
 #### Mesaj Gönderme
