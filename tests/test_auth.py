@@ -90,6 +90,24 @@ class AuthTests(unittest.TestCase):
         sent = self.client.post(f"{CHAT}/message", headers=headers, json={"message": "Test", "chat_id": CHAT_ID})
         self.assertEqual(sent.status_code, 404)
 
+    def test_signup_maps_supabase_error_codes(self):
+        cases = [
+            ("user_already_exists", 409, "Bu e-posta adresi zaten kayıtlı."),
+            ("email_address_invalid", 400, "Geçersiz veya kabul edilmeyen e-posta adresi."),
+            ("weak_password", 400, "Şifre güvenlik gereksinimlerini karşılamıyor."),
+            ("signup_disabled", 403, "Yeni kullanıcı kaydı şu anda kapalı."),
+        ]
+        active_code = {"value": ""}
+        self.mock_supabase(lambda _req: httpx.Response(422, json={"error_code": active_code["value"]}))
+        for error_code, expected_status, expected_detail in cases:
+            active_code["value"] = error_code
+            res = self.client.post(
+                f"{AUTH}/register",
+                json={"email": USER_RECORD["email"], "password": PASSWORD, **USER_RECORD["user_metadata"]},
+            )
+            self.assertEqual(res.status_code, expected_status)
+            self.assertEqual(res.json()["detail"], expected_detail)
+
 
 if __name__ == "__main__":
     unittest.main()

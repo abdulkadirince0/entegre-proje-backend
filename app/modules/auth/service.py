@@ -46,6 +46,15 @@ async def _auth_request(
             raise HTTPException(403, "Önce e-posta adresini doğrulayın.")
         raise unauthorized("E-posta veya şifre hatalı.")
     if endpoint == "signup" and response.status_code in (400, 422):
+        error_code = payload.get("error_code")
+        if error_code in ("user_already_exists", "email_exists"):
+            raise HTTPException(409, "Bu e-posta adresi zaten kayıtlı.")
+        if error_code == "email_address_invalid":
+            raise HTTPException(400, "Geçersiz veya kabul edilmeyen e-posta adresi.")
+        if error_code == "weak_password":
+            raise HTTPException(400, "Şifre güvenlik gereksinimlerini karşılamıyor.")
+        if error_code == "signup_disabled":
+            raise HTTPException(403, "Yeni kullanıcı kaydı şu anda kapalı.")
         raise HTTPException(400, "Kayıt tamamlanamadı. Bilgilerinizi kontrol edin.")
     raise HTTPException(502, "Kimlik doğrulama isteği tamamlanamadı.")
 
