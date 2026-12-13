@@ -107,6 +107,10 @@ def test_json_extractor():
     }
     parsed = extract_and_parse_json(json.dumps(petition))
     assert parsed["action"] == petition["action"]
+    body = petition["action"]["petition_body"]
+    assert parsed["response"] == f'{petition["response"]}\n\n{body}'
+    with_body = {**petition, "response": parsed["response"]}
+    assert extract_and_parse_json(json.dumps(with_body))["response"].count(body) == 1
     petition["action"]["portal_url"] = "https://www.turkiye.gov.tr.example.com/"
     assert extract_and_parse_json(json.dumps(petition))["action"]["portal_url"] is None
     petition["action"].pop("petition_body")

@@ -2,7 +2,7 @@ import json
 import re
 from typing import Optional, Dict, Any
 from pydantic import BaseModel, TypeAdapter, ValidationError
-from app.modules.chat.schemas import AIExecutionMetrics, VisualAnalysis, ChatAction
+from app.modules.chat.schemas import AIExecutionMetrics, VisualAnalysis, ChatAction, PetitionDraftAction
 
 _CHAT_ACTION_ADAPTER = TypeAdapter(ChatAction)
 
@@ -51,17 +51,23 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
         return {"response": "", "summary": default_summary, "action": None}
 
     def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
-        action = data.get("action")
-        normalized_action = None
-        if isinstance(action, dict):
+        response = str(data.get("response") or "").strip()
+        raw_action = data.get("action")
+        action = None
+        if isinstance(raw_action, dict):
             try:
-                normalized_action = _CHAT_ACTION_ADAPTER.validate_python(action).model_dump()
+                action = _CHAT_ACTION_ADAPTER.validate_python(raw_action)
             except ValidationError:
-                normalized_action = None
+                pass
+        # Existing clients already display and persist the assistant's text.
+        if isinstance(action, PetitionDraftAction):
+            body = action.petition_body.strip()
+            if body and body not in response:
+                response = "\n\n".join(part for part in (response, body) if part)
         return {
-            "response": str(data.get("response", "")).strip(),
+            "response": response,
             "summary": str(data.get("summary", default_summary)).strip(),
-            "action": normalized_action,
+            "action": action.model_dump() if action else None,
         }
 
     cleaned = text.strip()
