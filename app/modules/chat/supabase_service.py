@@ -145,40 +145,26 @@ class SupabaseService:
         return 1
 
     @classmethod
-    async def save_message(
-        cls,
-        chat_id: str,
-        role: str,
-        content: str,
-        message_id: Optional[str] = None,
-        message_type: str = "message",
-    ) -> bool:
-        """Kullanıcı veya asistan mesajını sohbete özel sıra numarasıyla kaydeder."""
+    async def save_messages(cls, chat_id: str, messages: List[Dict[str, str]]) -> bool:
+        """Bir sohbet turunun mesajlarını tek veritabanı işlemiyle kaydeder."""
         if not cls.is_configured() or not chat_id:
             return False
-        if message_type not in {"message", "action"}:
-            raise ValueError(f"Geçersiz mesaj türü: {message_type}")
 
         next_sequence = await cls.get_next_sequence(chat_id)
         url = f"{cls._clean_base_url()}/messages"
-        payload = {
-            "chat_id": chat_id,
-            "role": role,
-            "content": content,
-            "type": message_type,
-            "sequence": next_sequence,
-        }
-        if message_id:
-            payload["id"] = message_id
+        payload = [
+            {**message, "chat_id": chat_id, "sequence": next_sequence + index}
+            for index, message in enumerate(messages)
+        ]
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.post(url, json=payload, headers=cls._get_headers())
                 if res.status_code in (200, 201, 204):
                     return True
                 else:
-                    logger.warning(f"Supabase save_message hatası: {res.status_code} - {res.text}")
+                    logger.warning("Supabase mesaj kaydı başarısız: HTTP %s", res.status_code)
         except Exception as e:
-            logger.error(f"Supabase save_message bağlantı hatası: {str(e)}")
+            logger.error(f"Supabase mesaj kaydı bağlantı hatası: {e}")
         return False
 
     @classmethod
@@ -291,10 +277,11 @@ class SupabaseService:
             return False
 
     @classmethod
-    async def delete_message(cls, message_id: str) -> bool:
+    async def delete_messages(cls, message_ids: List[str]) -> bool:
         if not cls.is_configured():
             return False
-        url = f"{cls._clean_base_url()}/messages?id=eq.{message_id}"
+        ids = ",".join(message_ids)
+        url = f"{cls._clean_base_url()}/messages?id=in.({ids})"
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.delete(url, headers=cls._get_headers())

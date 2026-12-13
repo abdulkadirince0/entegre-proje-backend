@@ -12,7 +12,7 @@ from app.modules.chat.supabase_service import SupabaseService
 
 TEST_USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 from app.modules.chat.prompts import HAKKIM_VAR_SYSTEM_PROMPT
-from app.modules.chat.schemas import ChatMessageRequest
+from app.modules.chat.schemas import AIExecutionMetrics, ChatMessageRequest
 from app.modules.chat.router import (
     send_chat_message,
     get_providers_status,
@@ -21,6 +21,7 @@ from app.modules.chat.router import (
     delete_chat,
 )
 from app.modules.chat.providers.base import (
+    ChatProvidersUnavailable,
     extract_and_parse_json,
     QuotaExceededError,
     ProviderResult,
@@ -200,7 +201,7 @@ async def test_chat_message_endpoint():
     )
     with patch.object(SupabaseService, "is_configured", return_value=True), \
          patch.object(SupabaseService, "create_chat", new=AsyncMock(return_value={"id": TEST_USER})), \
-         patch.object(SupabaseService, "save_message", new=AsyncMock(return_value=True)), \
+         patch.object(SupabaseService, "save_messages", new=AsyncMock(return_value=True)), \
          patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
          patch.object(SupabaseService, "update_chat_summary", new=AsyncMock(return_value=True)), \
          patch.object(SupabaseService, "log_ai_request", new=AsyncMock(return_value=True)):
@@ -237,13 +238,8 @@ async def test_supabase_automatic_sync():
         assert user_id == TEST_USER
         return {"id": chat_id, "summary": "Supabase hafızasındaki eski özet"}
 
-    async def mock_save_message(chat_id, role, content, message_type="message"):
-        saved_messages.append({
-            "chat_id": chat_id,
-            "role": role,
-            "content": content,
-            "type": message_type,
-        })
+    async def mock_save_messages(chat_id, messages):
+        saved_messages.extend(messages)
         return True
 
     async def mock_update_summary(chat_id, summary):
@@ -256,7 +252,8 @@ async def test_supabase_automatic_sync():
 
     with patch.object(SupabaseService, "is_configured", return_value=True), \
          patch.object(SupabaseService, "get_chat", side_effect=mock_get_chat), \
-         patch.object(SupabaseService, "save_message", side_effect=mock_save_message), \
+         patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
+         patch.object(SupabaseService, "save_messages", side_effect=mock_save_messages), \
          patch.object(SupabaseService, "update_chat_summary", side_effect=mock_update_summary), \
          patch.object(SupabaseService, "log_ai_request", side_effect=mock_log_ai):
 
@@ -282,6 +279,51 @@ async def test_supabase_automatic_sync():
         assert logged_metrics[0]["chat_id"] == "chat-uuid-123"
 
     print("✓ test_supabase_automatic_sync başarılı (Otomatik summary çekme, mesaj kaydı ve loglama doğrulandı).")
+
+
+async def test_failed_chat_reply_and_retry_persist_only_success():
+    """Sağlayıcı hatasında geçmiş boş kalır ve tekrar denemede tek mesaj çifti yazılır."""
+    chat_id = "11111111-1111-1111-1111-111111111111"
+    failed = AIExecutionMetrics(provider="none", model="none", latency_ms=10, status="failed")
+    success = AIExecutionMetrics(provider="gemini", model="test-model", latency_ms=10, status="success")
+    result = ProviderResult(
+        response_text="Yanıt geldi.",
+        summary_text="Güncel özet",
+        provider="gemini",
+        model="test-model",
+    )
+    request = ChatMessageRequest(chat_id=chat_id, message="Kargom hasarlı geldi.")
+
+    with patch.object(SupabaseService, "is_configured", return_value=True), \
+         patch.object(SupabaseService, "get_chat", new=AsyncMock(return_value={"id": chat_id})), \
+         patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
+         patch.object(SupabaseService, "create_chat", new_callable=AsyncMock) as create_chat, \
+         patch.object(SupabaseService, "save_messages", new=AsyncMock(return_value=True)) as save, \
+         patch.object(SupabaseService, "update_chat_summary", new_callable=AsyncMock) as update_summary, \
+         patch.object(SupabaseService, "log_ai_request", new_callable=AsyncMock) as log, \
+         patch("app.modules.chat.service.director.execute_chat", new=AsyncMock(
+             side_effect=[ChatProvidersUnavailable(failed), ChatProvidersUnavailable(failed), (result, success)]
+         )):
+        for failed_request in (ChatMessageRequest(message=request.message), request):
+            response = await send_chat_message(failed_request, TEST_USER)
+            assert response.status_code == 503
+            assert json.loads(response.body)["success"] is False
+        create_chat.assert_not_awaited()
+        save.assert_not_awaited()
+        update_summary.assert_not_awaited()
+        log.assert_not_awaited()
+
+        response = await send_chat_message(request, TEST_USER)
+
+    assert response.success is True
+    save.assert_awaited_once()
+    saved_chat, rows = save.await_args.args
+    assert saved_chat == chat_id
+    assert [(row["role"], row["content"]) for row in rows] == [
+        ("user", request.message), ("assistant", result.response_text),
+    ]
+    update_summary.assert_awaited_once()
+    log.assert_awaited_once()
 
 
 async def test_flowchart_action_persistence():
@@ -312,18 +354,13 @@ async def test_flowchart_action_persistence():
         status="success",
     )
 
-    async def mock_save_message(chat_id, role, content, message_type="message", **kwargs):
-        saved_messages.append({
-            "chat_id": chat_id,
-            "role": role,
-            "content": content,
-            "type": message_type,
-        })
+    async def mock_save_messages(chat_id, messages):
+        saved_messages.extend(messages)
         return True
 
     with patch.object(SupabaseService, "is_configured", return_value=True), \
          patch.object(SupabaseService, "create_chat", new=AsyncMock(return_value={"id": chat_id})), \
-         patch.object(SupabaseService, "save_message", side_effect=mock_save_message), \
+         patch.object(SupabaseService, "save_messages", side_effect=mock_save_messages), \
          patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
          patch.object(SupabaseService, "update_chat_summary", new=AsyncMock(return_value=True)), \
          patch.object(SupabaseService, "log_ai_request", new=AsyncMock(return_value=True)), \
@@ -375,26 +412,29 @@ async def test_per_chat_sequence_generation():
 
         async def post(self, url, json=None, headers=None):
             posted_payloads.append(json)
-            chat_id = json["chat_id"]
-            chat_store.setdefault(chat_id, []).append(json["sequence"])
-            return MockResp(201, [json])
+            chat_id = json[0]["chat_id"]
+            chat_store.setdefault(chat_id, []).extend(row["sequence"] for row in json)
+            return MockResp(201, json)
 
     with patch("app.modules.chat.supabase_service.settings.SUPABASE_URL", "https://example.supabase.co"), \
          patch("app.modules.chat.supabase_service.settings.SUPABASE_KEY", "test-key"), \
          patch("app.modules.chat.supabase_service.httpx.AsyncClient", MockClient):
-        assert await SupabaseService.save_message("chat-a", "user", "İlk mesaj") is True
-        assert await SupabaseService.save_message("chat-a", "assistant", "İlk yanıt") is True
-        assert await SupabaseService.save_message("chat-b", "user", "Farklı sohbet mesajı") is True
-        assert await SupabaseService.save_message(
-            "chat-b",
-            "assistant",
-            '{"type":"flowchart","title":"Başvuru","steps":[]}',
-            message_type="action",
-        ) is True
+        assert await SupabaseService.save_messages("chat-a", [
+            {"role": "user", "content": "İlk mesaj", "type": "message"},
+            {"role": "assistant", "content": "İlk yanıt", "type": "message"},
+        ])
+        assert await SupabaseService.save_messages("chat-b", [
+            {"role": "user", "content": "Farklı sohbet mesajı", "type": "message"},
+        ])
+        assert await SupabaseService.save_messages("chat-b", [
+            {"role": "assistant", "content": '{"type":"flowchart"}', "type": "action"},
+        ])
 
-    assert [p["sequence"] for p in posted_payloads] == [1, 2, 1, 2]
-    assert [p["type"] for p in posted_payloads] == ["message", "message", "message", "action"]
-    assert posted_payloads[-1]["content"] == '{"type":"flowchart","title":"Başvuru","steps":[]}'
+    assert [len(batch) for batch in posted_payloads] == [2, 1, 1]
+    rows = [row for batch in posted_payloads for row in batch]
+    assert [row["sequence"] for row in rows] == [1, 2, 1, 2]
+    assert [row["type"] for row in rows] == ["message", "message", "message", "action"]
+    assert rows[-1]["content"] == '{"type":"flowchart"}'
     print("✓ test_per_chat_sequence_generation başarılı (Her chat için sequence 1'den başladı).")
 
 
@@ -575,6 +615,7 @@ async def run_all_chat_tests():
     await test_chat_message_endpoint()
     test_providers_status_endpoint()
     await test_supabase_automatic_sync()
+    await test_failed_chat_reply_and_retry_persist_only_success()
     await test_flowchart_action_persistence()
     await test_per_chat_sequence_generation()
     await test_supabase_action_history_decoding()

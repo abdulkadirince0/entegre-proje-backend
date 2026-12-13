@@ -36,173 +36,123 @@ class ChatService:
         message = request.message.strip()
         chat_id = request.chat_id
         summary = request.summary or ""
-        attachment_record = None
-        analysis_record = None
-        message_id = None
-        attachment_id = None
-        storage_path = None
         if not SupabaseService.is_configured():
             raise HTTPException(503, "Sohbet depolama servisi yapılandırılmamış.")
 
-        # 1. Supabase Giriş Senkronizasyonu
-        if SupabaseService.is_configured():
-            if chat_id:
-                chat_record = await SupabaseService.get_chat(chat_id, user_id=user_id)
-                if chat_record:
-                    summary = chat_record.get("summary") or ""
-                else:
-                    raise HTTPException(404, "Sohbet bulunamadı.")
-            else:
-                # chat_id yoksa yeni sohbet oluştur
-                title = message[:50] + ("..." if len(message) > 50 else "")
-                new_chat = await SupabaseService.create_chat(title=title, user_id=user_id)
-                if not new_chat or not new_chat.get("id"):
-                    raise HTTPException(503, "Sohbet kaydı oluşturulamadı.")
-                chat_id = str(new_chat["id"])
+        if chat_id:
+            chat_record = await SupabaseService.get_chat(chat_id, user_id=user_id)
+            if not chat_record:
+                raise HTTPException(404, "Sohbet bulunamadı.")
+            summary = chat_record.get("summary") or ""
 
-            # Kullanıcı mesajını Supabase messages tablosuna kaydet
-            if chat_id:
-                if image_bytes:
-                    message_id = str(uuid.uuid4())
-                    attachment_id = str(uuid.uuid4())
-                    extension = {
-                        "image/jpeg": "jpg",
-                        "image/png": "png",
-                        "image/webp": "webp",
-                    }.get(image_mime_type or "", "img")
-                    storage_path = f"chats/{chat_id}/{message_id}/{attachment_id}.{extension}"
-                    saved = await SupabaseService.save_message(
-                        chat_id=chat_id,
-                        role="user",
-                        content=message,
-                        message_id=message_id,
-                    )
-                    if not saved:
-                        raise RuntimeError("Görselli kullanıcı mesajı veritabanına kaydedilemedi.")
-                    uploaded = await SupabaseService.upload_chat_image(
-                        storage_path=storage_path,
-                        data=image_bytes,
-                        mime_type=image_mime_type or "application/octet-stream",
-                    )
-                    if not uploaded:
-                        await SupabaseService.delete_message(message_id)
-                        raise RuntimeError("Görsel Storage alanına yüklenemedi; analiz başlatılmadı.")
-                    attachment_record = await SupabaseService.create_attachment(
-                        attachment_id=attachment_id,
-                        message_id=message_id,
-                        chat_id=chat_id,
-                        storage_path=storage_path,
-                        mime_type=image_mime_type or "application/octet-stream",
-                        file_name=image_file_name or f"image.{extension}",
-                        file_size=len(image_bytes),
-                    )
-                    if not attachment_record:
-                        await SupabaseService.delete_chat_image(storage_path)
-                        await SupabaseService.delete_message(message_id)
-                        raise RuntimeError("Görsel metadata kaydı oluşturulamadı; yükleme geri alındı.")
-                else:
-                    saved = await SupabaseService.save_message(
-                        chat_id=chat_id,
-                        role="user",
-                        content=message,
-                    )
-                    if not saved:
-                        raise HTTPException(503, "Mesaj kaydedilemedi.")
-
-        # 2. AI Sağlayıcı Havuzu (Yönetmen) Üzerinden Yanıtı Üret
         model_summary = summary
-        if chat_id and SupabaseService.is_valid_uuid(chat_id) and SupabaseService.is_configured() and not (image_bytes or request.image_base64 or request.image_url):
+        if chat_id and not (image_bytes or request.image_base64 or request.image_url):
             latest_analysis = await SupabaseService.get_latest_visual_analysis(chat_id)
             if latest_analysis:
                 context = json.dumps(latest_analysis, ensure_ascii=False)[:2400]
                 model_summary = f"{summary}\nÖnceki görselin kayıtlı gözlemleri: {context}"
-        try:
-            result, metrics = await director.execute_chat(
-                message=message,
-                summary=model_summary,
-                image_base64=request.image_base64,
-                image_url=request.image_url,
-                image_bytes=image_bytes,
-                image_mime_type=image_mime_type,
-            )
-        except Exception:
-            if attachment_record:
-                await SupabaseService.delete_attachment(str(attachment_record["id"]))
-            if storage_path:
-                await SupabaseService.delete_chat_image(storage_path)
-            if message_id:
-                await SupabaseService.delete_message(message_id)
-            raise
+        result, metrics = await director.execute_chat(
+            message=message,
+            summary=model_summary,
+            image_base64=request.image_base64,
+            image_url=request.image_url,
+            image_bytes=image_bytes,
+            image_mime_type=image_mime_type,
+        )
+        if metrics.status != "success" or not result.response_text.strip():
+            raise HTTPException(503, "Yapay zekâ geçerli bir yanıt vermedi. Lütfen tekrar deneyin.")
+        if image_bytes and not result.visual_analysis:
+            raise HTTPException(503, "Görsel analizi tamamlanamadı. Lütfen tekrar deneyin.")
 
-        # 3. Supabase Çıkış Senkronizasyonu
-        if SupabaseService.is_configured():
-            if chat_id:
-                if attachment_record:
-                    if result.visual_analysis:
-                        analysis_record = await SupabaseService.create_attachment_analysis(
-                            attachment_id=str(attachment_record["id"]),
-                            model=metrics.model,
-                            result=result.visual_analysis.model_dump(),
-                        )
-                    if not analysis_record:
-                        await SupabaseService.delete_attachment(str(attachment_record["id"]))
-                        await SupabaseService.delete_chat_image(str(storage_path))
-                        if message_id:
-                            await SupabaseService.delete_message(message_id)
-                        raise RuntimeError("Görsel analiz kaydı oluşturulamadı; işlem geri alındı.")
+        new_chat = chat_id is None
+        if new_chat:
+            title = message[:50] + ("..." if len(message) > 50 else "")
+            chat_record = await SupabaseService.create_chat(title=title, user_id=user_id)
+            if not chat_record or not chat_record.get("id"):
+                raise HTTPException(503, "Sohbet kaydı oluşturulamadı.")
+            chat_id = str(chat_record["id"])
 
-                # Asistan yanıtını messages tablosuna kaydet
-                assistant_saved = await SupabaseService.save_message(
-                    chat_id=chat_id,
-                    role="assistant",
-                    content=result.response_text,
-                    message_type="message",
-                )
-                if not assistant_saved:
-                    if attachment_record:
-                        await SupabaseService.delete_message(str(message_id))
-                        await SupabaseService.delete_chat_image(str(storage_path))
-                    raise HTTPException(503, "Asistan yanıtı kaydedilemedi.")
-                if result.action:
-                    action_saved = await SupabaseService.save_message(
-                        chat_id=chat_id,
-                        role="assistant",
-                        content=json.dumps(
-                            result.action.model_dump(mode="json"),
-                            ensure_ascii=False,
-                        ),
-                        message_type="action",
-                    )
-                    if not action_saved:
-                        raise HTTPException(503, "Asistan aksiyonu kaydedilemedi.")
-                # Sohbet hafızasını (summary) güncelle
-                await SupabaseService.update_chat_summary(
-                    chat_id=chat_id,
-                    summary=result.summary_text,
-                )
-
-            # Telemetri ve token metriklerini ai_request_logs tablosuna kaydet
-            await SupabaseService.log_ai_request(chat_id=chat_id, metrics=metrics)
+        message_id = str(uuid.uuid4())
+        messages = [
+            {"id": message_id, "role": "user", "content": message, "type": "message"},
+            {"id": str(uuid.uuid4()), "role": "assistant", "content": result.response_text, "type": "message"},
+        ]
+        if result.action:
+            messages.append({
+                "id": str(uuid.uuid4()),
+                "role": "assistant",
+                "content": json.dumps(result.action.model_dump(mode="json"), ensure_ascii=False),
+                "type": "action",
+            })
 
         attachments = []
-        if attachment_record:
-            attachment_payload = dict(attachment_record)
-            attachment_payload["type"] = "image"
-            attachment_payload["url"] = await SupabaseService.create_signed_image_url(
-                attachment_payload["storage_path"]
-            )
-            attachment_payload["analysis"] = analysis_record
-            attachments.append(AttachmentItem(**attachment_payload))
+        storage_path = None
+        message_write_attempted = False
+        try:
+            if image_bytes:
+                attachment_id = str(uuid.uuid4())
+                mime_type = image_mime_type or "application/octet-stream"
+                extension = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(mime_type, "img")
+                storage_path = f"chats/{chat_id}/{message_id}/{attachment_id}.{extension}"
+                uploaded = await SupabaseService.upload_chat_image(
+                    storage_path=storage_path,
+                    data=image_bytes,
+                    mime_type=mime_type,
+                )
+                if not uploaded:
+                    raise HTTPException(503, "Görsel depolama alanına yüklenemedi.")
 
-        return ChatMessageResponse(
-            success=True,
-            response=result.response_text,
-            summary=result.summary_text,
-            action=result.action,
-            metrics=metrics,
-            chat_id=chat_id,
-            attachments=attachments,
-        )
+            message_write_attempted = True
+            if not await SupabaseService.save_messages(chat_id, messages):
+                raise HTTPException(503, "Sohbet mesajları kaydedilemedi.")
+
+            if storage_path:
+                attachment_record = await SupabaseService.create_attachment(
+                    attachment_id=attachment_id,
+                    message_id=message_id,
+                    chat_id=chat_id,
+                    storage_path=storage_path,
+                    mime_type=mime_type,
+                    file_name=image_file_name or f"image.{extension}",
+                    file_size=len(image_bytes),
+                )
+                if not attachment_record:
+                    raise HTTPException(503, "Görsel kaydedilemedi.")
+                analysis_record = await SupabaseService.create_attachment_analysis(
+                    attachment_id=str(attachment_record["id"]),
+                    model=metrics.model,
+                    result=result.visual_analysis.model_dump(),
+                )
+                if not analysis_record:
+                    raise HTTPException(503, "Görsel analizi kaydedilemedi.")
+                attachments.append(AttachmentItem(**{
+                    **attachment_record,
+                    "type": "image",
+                    "url": await SupabaseService.create_signed_image_url(storage_path),
+                    "analysis": analysis_record,
+                }))
+
+            response = ChatMessageResponse(
+                success=True,
+                response=result.response_text,
+                summary=result.summary_text,
+                action=result.action,
+                metrics=metrics,
+                chat_id=chat_id,
+                attachments=attachments,
+            )
+        except Exception:
+            if new_chat:
+                await SupabaseService.delete_chat(chat_id, user_id=user_id)
+            elif message_write_attempted:
+                await SupabaseService.delete_messages([row["id"] for row in messages])
+            if storage_path:
+                await SupabaseService.delete_chat_image(storage_path)
+            raise
+
+        await SupabaseService.update_chat_summary(chat_id=chat_id, summary=result.summary_text)
+        await SupabaseService.log_ai_request(chat_id=chat_id, metrics=metrics)
+        return response
 
     @classmethod
     def get_providers_status(cls) -> ProviderPoolStatusResponse:

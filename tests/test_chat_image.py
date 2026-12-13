@@ -214,7 +214,7 @@ class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
             SupabaseService,
             "create_chat",
             new=AsyncMock(return_value={"id": chat_id}),
-        ), patch.object(SupabaseService, "save_message", new=AsyncMock(return_value=True)), patch.object(
+        ), patch.object(SupabaseService, "save_messages", new=AsyncMock(return_value=True)), patch.object(
             SupabaseService, "upload_chat_image", new=AsyncMock(return_value=True)
         ), patch.object(
             SupabaseService, "create_attachment", side_effect=create_attachment
