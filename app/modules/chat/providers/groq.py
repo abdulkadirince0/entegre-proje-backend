@@ -83,7 +83,7 @@ class GroqProvider:
         return ProviderResult(
             response_text=parsed["response"],
             summary_text=parsed["summary"],
-            action=parsed["action"],
+            actions=parsed["actions"],
             provider="groq",
             model=model,
             input_tokens=input_tokens,

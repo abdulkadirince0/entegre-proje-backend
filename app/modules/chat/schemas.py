@@ -152,6 +152,8 @@ ChatAction = Annotated[
     Union[ContactFormAction, InputAction, FlowchartAction, PetitionDraftAction],
     Field(discriminator="type"),
 ]
+MAX_CHAT_ACTIONS = 2
+ChatActions = Annotated[List[ChatAction], Field(max_length=MAX_CHAT_ACTIONS)]
 
 
 class ChatMessageResponse(BaseModel):
@@ -159,9 +161,8 @@ class ChatMessageResponse(BaseModel):
     success: bool = Field(True, description="İşlem başarılı mı?")
     response: str = Field(..., description="Kullanıcıya gösterilecek asistan yanıtı")
     summary: str = Field(..., description="Güncellenmiş sohbet özeti (backend tarafından Supabase'de saklanır)")
-    action: Optional[ChatAction] = Field(
-        None,
-        description="Tek bir aksiyon: input, contact_form, flowchart, petition_draft veya null",
+    actions: ChatActions = Field(
+        description="Gösterim sırasına göre en fazla iki aksiyon. Aksiyon gerekmiyorsa boş liste.",
     )
     metrics: AIExecutionMetrics = Field(..., description="İstek telemetri ve token metrikleri")
     chat_id: Optional[str] = Field(None, description="İlgili sohbet ID")

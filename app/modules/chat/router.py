@@ -145,6 +145,7 @@ async def send_chat_message(request: Request, user_id: CurrentUser):
             success=False,
             response="Yapay zeka şu anda yanıt veremiyor. Lütfen biraz sonra tekrar deneyin.",
             summary="",
+            actions=[],
             chat_id=payload.chat_id if payload else None,
             metrics=exc.metrics,
         )
@@ -155,6 +156,7 @@ async def send_chat_message(request: Request, user_id: CurrentUser):
             success=False,
             response="Sohbet işlenirken bir hata oluştu. Lütfen tekrar deneyin.",
             summary="",
+            actions=[],
             chat_id=payload.chat_id if payload else None,
             metrics=AIExecutionMetrics(
                 provider="none", model="none", latency_ms=0, status="failed",

@@ -248,6 +248,7 @@ Multipart isteğinde `chat_id` yerine `conversation_id` da kabul edilir. Yalnız
   "success": true,
   "response": "6502 sayılı Tüketicinin Korunması Hakkında Kanun'un 11. maddesi uyarınca, ayıplı mal tesliminde bedel iadesi, ayıp oranında indirim, ücretsiz onarım veya ayıpsız misli ile değişim olmak üzere 4 seçimlik hakkınız mevcuttur...",
   "summary": "Kullanıcı ayıplı telefon iadesi ve seçimlik hakları konusunda bilgilendirildi.",
+  "actions": [],
   "chat_id": "b2c3d4e5-f6a7-...",
   "metrics": {
     "provider": "gemini",
@@ -266,13 +267,14 @@ Multipart isteğinde `chat_id` yerine `conversation_id` da kabul edilir. Yalnız
 
 Görselli yanıtlarda `attachments` alanı dosya kimliğini, MIME türünü, boyutunu, süreli imzalı URL'yi ve kaydedilen analiz sonucunu içerir. Eski bir sohbetin mesajları listelendiğinde bu URL Storage üzerinden yeniden üretilir; veritabanında signed URL saklanmaz.
 
-Her sohbet yanıtı Markdown biçimli `response` ve kısa `summary` döndürür. İsteğe bağlı `action`, `type` alanına göre tek bir nesnedir.
+Her sohbet yanıtı Markdown biçimli `response`, kısa `summary` ve sıralı bir `actions` listesi döndürür. Liste en fazla iki öğe içerir. Arayüz her öğeyi `type` alanına göre render edebilir.
 
 - `input` gerekli bilgileri `fields` içinde listeler.
 - `contact_form` şirket mesajını hazırlar. Doğrulanamayan adres ve iletişim alanları `null` dönebilir.
 - `flowchart` adımları `steps` içinde verir. `step` sırası 1'den başlar ve mevcut `title` alanı da döner.
 - `petition_draft` muhatap, konu, Markdown taslak, kişisel bilgi yer tutucuları ve varsa resmî başvuru bağlantısını verir.
-- Genel yanıtlar `action: null` döndürür. Görselli mesajların ek analiz ve dosya alanları da yanıt sözleşmesinde bulunur.
+- Genel yanıtlar `actions: []` döndürür. `input` tek başına kullanılır. İkinci aksiyon, istenen ayrı bir adımı karşılıyorsa `flowchart` ile bir taslak birlikte dönebilir.
+- Sohbet geçmişinde her aksiyon yine ayrı bir `type: "action"` kaydıdır. Kayıt sırası yanıttaki listenin sırasını izler.
 
 #### Sağlayıcı Havuzu Durumu
 ```http

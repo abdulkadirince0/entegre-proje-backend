@@ -81,11 +81,11 @@ class ChatService:
             {"id": message_id, "role": "user", "content": message, "type": "message"},
             {"id": str(uuid.uuid4()), "role": "assistant", "content": result.response_text, "type": "message"},
         ]
-        if result.action:
+        for action in result.actions:
             messages.append({
                 "id": str(uuid.uuid4()),
                 "role": "assistant",
-                "content": json.dumps(result.action.model_dump(mode="json"), ensure_ascii=False),
+                "content": json.dumps(action.model_dump(mode="json"), ensure_ascii=False),
                 "type": "action",
             })
 
@@ -140,7 +140,7 @@ class ChatService:
                 success=True,
                 response=result.response_text,
                 summary=result.summary_text,
-                action=result.action,
+                actions=result.actions,
                 metrics=metrics,
                 chat_id=chat_id,
                 attachments=attachments,

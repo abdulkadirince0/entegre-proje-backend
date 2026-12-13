@@ -34,10 +34,10 @@ def test_system_prompt():
     assert "Hakkım Var" in HAKKIM_VAR_SYSTEM_PROMPT
     assert "SUMMARY RULES" in HAKKIM_VAR_SYSTEM_PROMPT
     assert "Always return valid JSON" in HAKKIM_VAR_SYSTEM_PROMPT
-    actions = ('"input"', '"contact_form"', '"flowchart"', '"petition_draft"')
-    assert [HAKKIM_VAR_SYSTEM_PROMPT.index(action) for action in actions] == sorted(
-        HAKKIM_VAR_SYSTEM_PROMPT.index(action) for action in actions
-    )
+    for index, action in enumerate(("input", "contact_form", "flowchart", "petition_draft"), start=1):
+        assert f'{index}. "{action}"' in HAKKIM_VAR_SYSTEM_PROMPT
+    assert '"actions": []' in HAKKIM_VAR_SYSTEM_PROMPT
+    assert 'zero, one, or two entries' in HAKKIM_VAR_SYSTEM_PROMPT
     assert "under 100 tokens" in HAKKIM_VAR_SYSTEM_PROMPT
     print("✓ test_system_prompt başarılı.")
 
@@ -67,32 +67,32 @@ def test_json_extractor():
     p4 = extract_and_parse_json(raw4, default_summary="Eski özet")
     assert p4["response"] == "Sadece düz metin cevap"
     assert p4["summary"] == "Eski özet"
-    assert p4["action"] is None
+    assert p4["actions"] == []
 
     # 5. Şirket iletişim aksiyonu
     raw5 = '{"response": "Şirketle iletişime geçebilirsiniz.", "summary": "İletişim e-postası hazırlandı.", "action": {"type": "contact_form", "company": "Örnek A.Ş.", "domain": "example.com", "email": "destek@example.com", "subject": "Ayıplı ürün şikayeti", "body": "Merhaba,", "contacts": {"web": "https://example.com", "phone": null, "whatsapp": null, "email": "destek@example.com"}}}'
     p5 = extract_and_parse_json(raw5)
-    assert p5["action"]["type"] == "contact_form"
-    assert p5["action"]["company"] == "Örnek A.Ş."
-    assert p5["action"]["domain"] == "example.com"
+    assert p5["actions"][0]["type"] == "contact_form"
+    assert p5["actions"][0]["company"] == "Örnek A.Ş."
+    assert p5["actions"][0]["domain"] == "example.com"
 
     # 6. Kullanıcıdan ek bilgi isteyen input aksiyonu
     raw6 = '{"response": "İletişim metnini hazırlamam için birkaç bilgi gerekli.", "summary": "Kullanıcıdan satın alma tarihi ve fatura durumu istendi.", "action": {"type": "input", "fields": [{"name": "purchase_date", "label": "Satın alma tarihi", "placeholder": "Örn. 15 Kasım 2026"}, {"name": "has_invoice", "label": "Faturanız var mı?", "placeholder": "Evet veya hayır"}]}}'
     p6 = extract_and_parse_json(raw6)
-    assert p6["action"]["type"] == "input"
-    assert p6["action"]["fields"][0]["name"] == "purchase_date"
-    assert p6["action"]["fields"][1]["label"] == "Faturanız var mı?"
+    assert p6["actions"][0]["type"] == "input"
+    assert p6["actions"][0]["fields"][0]["name"] == "purchase_date"
+    assert p6["actions"][0]["fields"][1]["label"] == "Faturanız var mı?"
 
     raw7 = '{"response": "İzlemeniz gereken adımlar şöyle.", "summary": "Başvuru süreci açıklandı.", "action": {"type": "flowchart", "title": "Başvuru süreci", "steps": [{"title": "Belgeleri hazırlayın", "description": "Satın alma belgesini bulun."}, {"title": "Başvurun", "description": "Talebinizi ilgili kuruma iletin."}]}}'
     p7 = extract_and_parse_json(raw7)
-    assert p7["action"]["type"] == "flowchart"
-    assert p7["action"]["title"] == "Başvuru süreci"
-    assert len(p7["action"]["steps"]) == 2
-    assert [step["step"] for step in p7["action"]["steps"]] == [1, 2]
+    assert p7["actions"][0]["type"] == "flowchart"
+    assert p7["actions"][0]["title"] == "Başvuru süreci"
+    assert len(p7["actions"][0]["steps"]) == 2
+    assert [step["step"] for step in p7["actions"][0]["steps"]] == [1, 2]
 
     contact = json.loads(raw5)
     contact["action"].update(domain=None, email=None, contacts=dict.fromkeys(["web", "phone", "whatsapp", "email"]))
-    assert extract_and_parse_json(json.dumps(contact))["action"]["email"] is None
+    assert extract_and_parse_json(json.dumps(contact))["actions"][0]["email"] is None
 
     petition = {
         "response": "Taslağı aşağıda bulabilirsiniz.",
@@ -107,27 +107,54 @@ def test_json_extractor():
         },
     }
     parsed = extract_and_parse_json(json.dumps(petition))
-    assert parsed["action"] == petition["action"]
+    assert parsed["actions"][0] == petition["action"]
     body = petition["action"]["petition_body"]
     assert parsed["response"] == f'{petition["response"]}\n\n{body}'
     with_body = {**petition, "response": parsed["response"]}
     assert extract_and_parse_json(json.dumps(with_body))["response"].count(body) == 1
     petition["action"]["portal_url"] = "https://www.turkiye.gov.tr.example.com/"
-    assert extract_and_parse_json(json.dumps(petition))["action"]["portal_url"] is None
+    assert extract_and_parse_json(json.dumps(petition))["actions"][0]["portal_url"] is None
     petition["action"].pop("petition_body")
     parsed = extract_and_parse_json(json.dumps(petition))
-    assert parsed["action"] is None and parsed["response"] == petition["response"]
+    assert parsed["actions"] == [] and parsed["response"] == petition["response"]
 
     flow = json.loads(raw7)
     del flow["action"]["title"]
     flow["action"]["steps"][0]["step"] = 3
     parsed = extract_and_parse_json(json.dumps(flow))
-    assert parsed["action"]["title"] == "İzlenecek adımlar"
-    assert [step["step"] for step in parsed["action"]["steps"]] == [1, 2]
+    assert parsed["actions"][0]["title"] == "İzlenecek adımlar"
+    assert [step["step"] for step in parsed["actions"][0]["steps"]] == [1, 2]
 
-    action_schema = app.openapi()["components"]["schemas"]["ChatMessageResponse"]["properties"]["action"]
-    discriminator = next(item["discriminator"] for item in action_schema["anyOf"] if "discriminator" in item)
-    assert set(discriminator["mapping"]) == {"input", "contact_form", "flowchart", "petition_draft"}
+    form = json.loads(raw6)["action"]
+    flowchart = parsed["actions"][0]
+    draft = {**petition["action"], "petition_body": body}
+    company = contact["action"]
+    mixed = {"response": "Yanıt", "actions": [None, draft, draft, company, flowchart]}
+    result = extract_and_parse_json(json.dumps(mixed))
+    assert [item["type"] for item in result["actions"]] == ["petition_draft", "flowchart"]
+    assert result["response"].count(body) == 1
+    mixed["actions"].append(form)
+    result = extract_and_parse_json(json.dumps(mixed))
+    assert result["actions"] == [form]
+    assert result["response"] == mixed["response"]
+    assert extract_and_parse_json(json.dumps({**contact, "actions": []}))["actions"] == []
+
+    response_schema = app.openapi()["components"]["schemas"]["ChatMessageResponse"]
+    assert "action" not in response_schema["properties"]
+    assert "actions" in response_schema["required"]
+    actions_schema = response_schema["properties"]["actions"]
+    assert actions_schema["type"] == "array"
+    assert actions_schema["maxItems"] == 2
+    assert set(actions_schema["items"]["discriminator"]["mapping"]) == {
+        "input", "contact_form", "flowchart", "petition_draft",
+    }
+    try:
+        ProviderResult(response_text="Yanıt", summary_text="", provider="gemini", model="test",
+                       actions=[draft, flowchart, company])
+    except ValueError as exc:
+        assert exc.errors()[0]["type"] == "too_long"
+    else:
+        raise AssertionError("Üç aksiyon şema doğrulamasından geçmemeli.")
     print("✓ test_json_extractor başarılı.")
 
 
@@ -211,6 +238,7 @@ async def test_chat_message_endpoint():
          patch.object(SupabaseService, "log_ai_request", new=AsyncMock(return_value=True)):
         res = await send_chat_message(req, TEST_USER)
     assert res.success is True
+    assert res.actions == []
     assert len(res.response) > 0
     assert len(res.summary) > 0
     assert res.metrics is not None
@@ -313,6 +341,7 @@ async def test_failed_chat_reply_and_retry_persist_only_success():
             response = await send_chat_message(failed_request, TEST_USER)
             assert response.status_code == 503
             assert json.loads(response.body)["success"] is False
+            assert json.loads(response.body)["actions"] == []
         create_chat.assert_not_awaited()
         save.assert_not_awaited()
         update_summary.assert_not_awaited()
@@ -331,10 +360,10 @@ async def test_failed_chat_reply_and_retry_persist_only_success():
     log.assert_awaited_once()
 
 
-async def test_flowchart_action_persistence():
-    """Flowchart aksiyonunun ayrı bir JSON içerikli Supabase mesajı olarak saklandığını doğrula."""
+async def test_multiple_actions_persistence():
+    """Supabase geçmişinde iki aksiyonun aynı sırayla ayrı kayıtlar olduğunu doğrula."""
     from app.modules.chat.providers.base import ProviderResult
-    from app.modules.chat.schemas import AIExecutionMetrics, FlowchartAction
+    from app.modules.chat.schemas import FlowchartAction, PetitionDraftAction
     from app.modules.chat.service import ChatService
 
     chat_id = "11111111-1111-1111-1111-111111111111"
@@ -344,13 +373,18 @@ async def test_flowchart_action_persistence():
         summary_text="Başvuru süreci adım adım açıklandı.",
         provider="gemini",
         model="test-model",
-        action=FlowchartAction(
-            title="Başvuru süreci",
-            steps=[
-                {"title": "Belgeleri hazırlayın", "description": "Satın alma belgesini bulun."},
-                {"title": "Başvurun", "description": "Talebinizi ilgili kuruma iletin."},
-            ],
-        ),
+        actions=[
+            FlowchartAction(
+                title="Başvuru süreci",
+                steps=[{"title": "Başvurun", "description": "Talebinizi ilgili kuruma iletin."}],
+            ),
+            PetitionDraftAction(
+                authority_title="Tüketici Hakem Heyeti Başkanlığına",
+                subject="İade talebi",
+                petition_body="**Sonuç ve Talep:** Bedel iadesini talep ederim.",
+                placeholders=[],
+            ),
+        ],
     )
     metrics = AIExecutionMetrics(
         provider="gemini",
@@ -371,15 +405,17 @@ async def test_flowchart_action_persistence():
          patch.object(SupabaseService, "log_ai_request", new=AsyncMock(return_value=True)), \
          patch("app.modules.chat.service.director.execute_chat", new=AsyncMock(return_value=(result, metrics))):
         response = await ChatService.handle_message(
-            ChatMessageRequest(message="Başvuru nasıl yapılır?"),
+            ChatMessageRequest(message="Başvuru nasıl yapılır ve dilekçe metni nasıl olmalı?"),
             user_id=TEST_USER,
         )
 
-    assert response.action.type == "flowchart"
-    assert [message["type"] for message in saved_messages] == ["message", "message", "action"]
-    action_record = saved_messages[-1]
-    assert action_record["role"] == "assistant"
-    assert json.loads(action_record["content"]) == result.action.model_dump(mode="json")
+    payload = response.model_dump(mode="json")
+    assert "action" not in payload
+    assert [action["type"] for action in payload["actions"]] == ["flowchart", "petition_draft"]
+    assert [message["type"] for message in saved_messages] == ["message", "message", "action", "action"]
+    action_rows = saved_messages[2:]
+    assert all(row["role"] == "assistant" for row in action_rows)
+    assert [json.loads(row["content"]) for row in action_rows] == payload["actions"]
 
 
 async def test_per_chat_sequence_generation():
@@ -621,7 +657,7 @@ async def run_all_chat_tests():
     test_providers_status_endpoint()
     await test_supabase_automatic_sync()
     await test_failed_chat_reply_and_retry_persist_only_success()
-    await test_flowchart_action_persistence()
+    await test_multiple_actions_persistence()
     await test_per_chat_sequence_generation()
     await test_supabase_action_history_decoding()
     await test_director_dynamic_gemini_discovery()

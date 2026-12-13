@@ -1,8 +1,11 @@
 import json
 import re
 from typing import Optional, Dict, Any
-from pydantic import BaseModel, TypeAdapter, ValidationError
-from app.modules.chat.schemas import AIExecutionMetrics, VisualAnalysis, ChatAction, PetitionDraftAction
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from app.modules.chat.schemas import (
+    AIExecutionMetrics, ChatAction, ChatActions, InputAction, MAX_CHAT_ACTIONS,
+    PetitionDraftAction, VisualAnalysis,
+)
 
 _CHAT_ACTION_ADAPTER = TypeAdapter(ChatAction)
 
@@ -42,32 +45,44 @@ class ProviderResult(BaseModel):
     total_tokens: Optional[int] = None
     latency_ms: float = 0.0
     visual_analysis: Optional[VisualAnalysis] = None
-    action: Optional[ChatAction] = None
+    actions: ChatActions = Field(default_factory=list)
 
 
 def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, Any]:
     """Modelden dönen metni akıllıca JSON olarak ayrıştırır; markdown bloklarını temizler."""
     if not text:
-        return {"response": "", "summary": default_summary, "action": None}
+        return {"response": "", "summary": default_summary, "actions": []}
 
     def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
         response = str(data.get("response") or "").strip()
-        raw_action = data.get("action")
-        action = None
-        if isinstance(raw_action, dict):
+        raw_actions = data.get("actions", [data.get("action")])
+        actions: list[ChatAction] = []
+        seen: set[str] = set()
+        has_draft = False
+        for raw_action in raw_actions if isinstance(raw_actions, list) else []:
             try:
                 action = _CHAT_ACTION_ADAPTER.validate_python(raw_action)
             except ValidationError:
-                pass
-        # Existing clients already display and persist the assistant's text.
-        if isinstance(action, PetitionDraftAction):
-            body = action.petition_body.strip()
-            if body and body not in response:
-                response = "\n\n".join(part for part in (response, body) if part)
+                continue
+            if isinstance(action, InputAction):
+                actions = [action]
+                break
+            is_draft = action.type in {"contact_form", "petition_draft"}
+            if action.type in seen or (is_draft and has_draft):
+                continue
+            actions.append(action)
+            seen.add(action.type)
+            has_draft |= is_draft
+        actions = actions[:MAX_CHAT_ACTIONS]
+        for action in actions:
+            if isinstance(action, PetitionDraftAction):
+                body = action.petition_body.strip()
+                if body and body not in response:
+                    response = "\n\n".join(part for part in (response, body) if part)
         return {
             "response": response,
             "summary": str(data.get("summary", default_summary)).strip(),
-            "action": action.model_dump() if action else None,
+            "actions": [action.model_dump() for action in actions],
         }
 
     cleaned = text.strip()
@@ -98,5 +113,5 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
     return {
         "response": cleaned,
         "summary": default_summary,
-        "action": None,
+        "actions": [],
     }
