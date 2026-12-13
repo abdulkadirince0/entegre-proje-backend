@@ -172,6 +172,9 @@ async def test_director_provider_fallback():
     async def mock_gemini_fail(**kwargs):
         raise QuotaExceededError("Tüm Gemini modelleri ve keyleri tükendi", provider="gemini", model="gemini-flash")
 
+    async def mock_gemini_empty(model, **kwargs):
+        return ProviderResult(response_text="  ", summary_text="", provider="gemini", model=model)
+
     async def mock_groq_success(api_key, model, **kwargs):
         return ProviderResult(
             response_text="Groq sağlayıcısı devreye girdi ve cevap verdi.",
@@ -183,14 +186,15 @@ async def test_director_provider_fallback():
             total_tokens=120,
         )
 
-    with patch("app.modules.chat.providers.director.GeminiProvider.generate", side_effect=mock_gemini_fail):
-        with patch("app.modules.chat.providers.director.GroqProvider.generate", side_effect=mock_groq_success):
+    for unavailable_gemini in (mock_gemini_fail, mock_gemini_empty):
+        with patch("app.modules.chat.providers.director.GeminiProvider.generate", side_effect=unavailable_gemini), \
+             patch("app.modules.chat.providers.director.GroqProvider.generate", side_effect=mock_groq_success):
             result, metrics = await director.execute_chat(message="Sözleşmeden dönebilir miyim?")
             assert result.provider == "groq"
             assert result.response_text == "Groq sağlayıcısı devreye girdi ve cevap verdi."
             assert metrics.provider == "groq"
             assert metrics.status == "success"
-    print("✓ test_director_provider_fallback başarılı (Gemini tükenince Groq devreye girdi).")
+    print("✓ test_director_provider_fallback başarılı (Gemini kota hatasında veya boş yanıtta Groq devreye girdi).")
 
 
 async def test_chat_message_endpoint():
@@ -293,6 +297,7 @@ async def test_failed_chat_reply_and_retry_persist_only_success():
         model="test-model",
     )
     request = ChatMessageRequest(chat_id=chat_id, message="Kargom hasarlı geldi.")
+    empty = result.model_copy(update={"response_text": " "})
 
     with patch.object(SupabaseService, "is_configured", return_value=True), \
          patch.object(SupabaseService, "get_chat", new=AsyncMock(return_value={"id": chat_id})), \
@@ -302,7 +307,7 @@ async def test_failed_chat_reply_and_retry_persist_only_success():
          patch.object(SupabaseService, "update_chat_summary", new_callable=AsyncMock) as update_summary, \
          patch.object(SupabaseService, "log_ai_request", new_callable=AsyncMock) as log, \
          patch("app.modules.chat.service.director.execute_chat", new=AsyncMock(
-             side_effect=[ChatProvidersUnavailable(failed), ChatProvidersUnavailable(failed), (result, success)]
+             side_effect=[ChatProvidersUnavailable(failed), (empty, success), (result, success)]
          )):
         for failed_request in (ChatMessageRequest(message=request.message), request):
             response = await send_chat_message(failed_request, TEST_USER)

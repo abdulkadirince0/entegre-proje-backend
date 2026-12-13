@@ -145,6 +145,9 @@ class AIDirector:
                         else:
                             continue
 
+                        if not result.response_text.strip():
+                            raise ProviderAPIError("Model boş yanıt döndürdü.", provider_name, model_name, 502)
+
                         # Başarılı olduysa aktif key indeksini bu keyde tut
                         self.active_indices[provider_name] = current_idx
                         total_latency = round((time.perf_counter() - total_start) * 1000, 2)
@@ -216,6 +219,8 @@ class AIDirector:
                                 image_bytes=image_bytes,
                                 image_mime_type=image_mime_type,
                             )
+                            if not result.response_text.strip():
+                                raise ProviderAPIError("Model boş yanıt döndürdü.", "gemini", d_model, 502)
                             self.active_indices[provider_name] = current_idx
                             total_latency = round((time.perf_counter() - total_start) * 1000, 2)
                             metrics = AIExecutionMetrics(

@@ -16,6 +16,7 @@ from app.modules.chat.schemas import (
     AttachmentItem,
 )
 from app.modules.chat.providers.director import director
+from app.modules.chat.providers.base import ChatProvidersUnavailable
 from app.modules.chat.supabase_service import SupabaseService
 
 logger = logging.getLogger("chat_service")
@@ -46,7 +47,7 @@ class ChatService:
             summary = chat_record.get("summary") or ""
 
         model_summary = summary
-        if chat_id and not (image_bytes or request.image_base64 or request.image_url):
+        if SupabaseService.is_valid_uuid(chat_id) and not (image_bytes or request.image_base64 or request.image_url):
             latest_analysis = await SupabaseService.get_latest_visual_analysis(chat_id)
             if latest_analysis:
                 context = json.dumps(latest_analysis, ensure_ascii=False)[:2400]
@@ -60,9 +61,12 @@ class ChatService:
             image_mime_type=image_mime_type,
         )
         if metrics.status != "success" or not result.response_text.strip():
-            raise HTTPException(503, "Yapay zekâ geçerli bir yanıt vermedi. Lütfen tekrar deneyin.")
+            raise ChatProvidersUnavailable(metrics.model_copy(update={
+                "status": "failed",
+                "error_type": metrics.error_type or "empty_provider_response",
+            }))
         if image_bytes and not result.visual_analysis:
-            raise HTTPException(503, "Görsel analizi tamamlanamadı. Lütfen tekrar deneyin.")
+            raise RuntimeError("Görsel analiz kaydı oluşturulamadı.")
 
         new_chat = chat_id is None
         if new_chat:
@@ -100,7 +104,7 @@ class ChatService:
                     mime_type=mime_type,
                 )
                 if not uploaded:
-                    raise HTTPException(503, "Görsel depolama alanına yüklenemedi.")
+                    raise RuntimeError("Görsel depolama alanına yüklenemedi.")
 
             message_write_attempted = True
             if not await SupabaseService.save_messages(chat_id, messages):
@@ -117,14 +121,14 @@ class ChatService:
                     file_size=len(image_bytes),
                 )
                 if not attachment_record:
-                    raise HTTPException(503, "Görsel kaydedilemedi.")
+                    raise RuntimeError("Görsel metadata kaydı oluşturulamadı.")
                 analysis_record = await SupabaseService.create_attachment_analysis(
                     attachment_id=str(attachment_record["id"]),
                     model=metrics.model,
                     result=result.visual_analysis.model_dump(),
                 )
                 if not analysis_record:
-                    raise HTTPException(503, "Görsel analizi kaydedilemedi.")
+                    raise RuntimeError("Görsel analiz kaydı oluşturulamadı.")
                 attachments.append(AttachmentItem(**{
                     **attachment_record,
                     "type": "image",

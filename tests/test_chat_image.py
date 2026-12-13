@@ -245,6 +245,37 @@ class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.attachments[0].url, "https://signed.example/image")
         self.assertEqual(response.attachments[0].analysis.model, "gemini-vision-test")
 
+        with TestClient(app) as client, patch.object(
+            SupabaseService, "is_configured", return_value=True
+        ), patch.object(
+            SupabaseService, "get_chat", new=AsyncMock(return_value={"id": chat_id})
+        ), patch.object(
+            SupabaseService, "upload_chat_image", new=AsyncMock(return_value=True)
+        ), patch.object(
+            SupabaseService, "save_messages", new=AsyncMock(return_value=True)
+        ) as save, patch.object(
+            SupabaseService, "create_attachment", new=AsyncMock(return_value=None)
+        ), patch.object(
+            SupabaseService, "delete_messages", new_callable=AsyncMock
+        ) as rollback, patch.object(
+            SupabaseService, "delete_chat_image", new_callable=AsyncMock
+        ) as delete_image, patch(
+            "app.modules.chat.service.director.execute_chat",
+            new=AsyncMock(return_value=(result, metrics)),
+        ):
+            failed = client.post(
+                "/api/v1/chat/message",
+                data={"chat_id": chat_id, "message": "Bu hasarı incele"},
+                files={"image": ("hasar.png", _png_bytes(), "image/png")},
+            )
+
+        self.assertEqual(failed.status_code, 500)
+        self.assertFalse(failed.json()["success"])
+        self.assertEqual(failed.json()["chat_id"], chat_id)
+        self.assertEqual(failed.json()["metrics"]["error_type"], "chat_processing_failed")
+        rollback.assert_awaited_once_with([row["id"] for row in save.await_args.args[1]])
+        delete_image.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()
