@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator
 
 
 Email = Annotated[str, StringConstraints(
@@ -13,6 +13,19 @@ ProfileText = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 class LoginRequest(BaseModel):
     email: Email = Field(examples=["kullanici@gmail.com"])
     password: SecretStr = Field(min_length=1, max_length=256, examples=["GucluSifre123!"])
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: SecretStr = Field(
+        min_length=1, max_length=4096, description="Girişten veya son yenilemeden dönen refresh token",
+    )
+
+    @field_validator("refresh_token")
+    @classmethod
+    def reject_blank_token(cls, token: SecretStr) -> SecretStr:
+        if not token.get_secret_value().strip():
+            raise ValueError("Refresh token boş olamaz.")
+        return token
 
 
 class RegisterRequest(LoginRequest):

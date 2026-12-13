@@ -56,7 +56,7 @@ app.include_router(auth_router, prefix="/api/v1")
 
 @app.exception_handler(RequestValidationError)
 async def redact_auth_validation_errors(request: Request, exc: RequestValidationError):
-    if request.url.path.rstrip("/") in ("/api/v1/auth/register", "/api/v1/auth/login"):
+    if request.url.path.rstrip("/") in ("/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/refresh"):
         errors = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": errors}, headers={"Cache-Control": "no-store"})
     return await request_validation_exception_handler(request, exc)

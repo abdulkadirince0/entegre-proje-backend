@@ -1,10 +1,10 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from . import service
-from .schemas import AuthSession, LoginRequest, RegisterRequest, RegisterResponse
+from .schemas import AuthSession, LoginRequest, RefreshRequest, RegisterRequest, RegisterResponse
 
 
 router = APIRouter(prefix="/auth", tags=["Kimlik Doğrulama"])
@@ -29,3 +29,27 @@ async def register(request: RegisterRequest, response: Response):
 async def login(request: LoginRequest, response: Response):
     response.headers["Cache-Control"] = "no-store"
     return await service.login(request)
+
+
+@router.post(
+    "/refresh",
+    response_model=AuthSession,
+    summary="Oturum tokenlarını yenile",
+    description="Son refresh tokenı JSON gövdesinde gönderin. Dönen iki tokenı birlikte güncelleyin.",
+    responses={
+        401: {"description": "Oturum yenilenemedi. Tekrar giriş gerekir."},
+        409: {"description": "Oturum yenileme çakıştı."},
+        429: {"description": "Yenileme istek sınırı aşıldı."},
+        502: {"description": "Kimlik doğrulama servisinden geçersiz yanıt alındı."},
+        503: {"description": "Kimlik doğrulama servisi kullanılamıyor."},
+    },
+)
+async def refresh(request: RefreshRequest, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await service.refresh(request)
+    except HTTPException as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers={
+            **(exc.headers or {}),
+            "Cache-Control": "no-store",
+        }) from exc

@@ -201,7 +201,9 @@ Bu modül, kullanıcıların yaşadığı ayıplı mal, cayma hakkı, garanti, i
 
 - `POST /api/v1/auth/register` alanları: `full_name` (ad soyad), `email`, `age` (tam sayı), `gender` ve `password` (en az 8 karakter). Profil bilgileri Supabase Auth kullanıcı meta verisine kaydedilir. E-posta doğrulaması açıksa yanıt `email_confirmation_required: true` ve `session: null` içerir.
 - `POST /api/v1/auth/login` alanları: `email` ve `password`. Başarılı yanıt `access_token`, `refresh_token`, `expires_in` ve `user` içerir.
-- Mobil istemci oturumu güvenli depolamada tutmalı ve mesaj gönderme, sohbet listesi, geçmiş ve silme isteklerine `Authorization: Bearer <access_token>` eklemelidir. Girişten sonra `GET /api/v1/chat/chats` çağrılır. Yeni sohbette `chat_id` atlanır, takip mesajlarında dönen `chat_id` kullanılır. Oturum süresi dolduğunda istemci Supabase SDK ile oturumu yenileyebilir veya giriş ekranına dönebilir. Hesap değiştirirken eski sohbet listesi ve seçili sohbet kimliği temizlenir.
+- `POST /api/v1/auth/refresh` isteği son tokenı `{"refresh_token":"<refresh_token>"}` JSON gövdesinde alır. Bearer erişim tokenı gerekmez. Başarılı yanıt, girişle aynı oturum şemasını kullanır ve `access_token`, `refresh_token`, `expires_in`, `token_type` ve `user` döndürür.
+- Mobil istemci oturum tokenlarını güvenli depolamada tutar ve korumalı isteklere `Authorization: Bearer <access_token>` ekler. Erişim tokenı dolduğunda tek bir yenileme isteği başlatın. Başarılı olursa iki tokenı birlikte güncelleyip 401 alan isteği bir kez yeniden gönderin. Yenilemenin kendisi 401 dönerse tekrar girişe yönlendirin. Geçici servis ve bağlantı hatalarında mevcut oturumu koruyun.
+- Girişten sonra `GET /api/v1/chat/chats` çağrılır. Yeni sohbette `chat_id` atlanır, takip mesajlarında dönen `chat_id` kullanılır. Hesap değiştirirken eski sohbet listesi ve seçili sohbet kimliği temizlenir.
 - Yeni sohbetin sahibi sunucuda doğrulanan hesabın kimliğidir. Eski sahipsiz sohbetler otomatik olarak bir hesaba atanmaz.
 
 #### Supabase kurulumu

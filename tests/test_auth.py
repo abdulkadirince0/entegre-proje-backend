@@ -69,6 +69,75 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertNotIn(PASSWORD, response.text)
 
+    def test_refresh_replaces_expired_access_and_rotates_refresh_token(self):
+        def handle(request):
+            if request.url.path == "/auth/v1/token":
+                self.assertEqual(request.method, "POST")
+                self.assertEqual(request.url.params["grant_type"], "refresh_token")
+                self.assertEqual(request.headers["apikey"], "public-mock")
+                self.assertNotIn("authorization", request.headers)
+                self.assertEqual(json.loads(request.content), {"refresh_token": "current-refresh"})
+                return httpx.Response(200, json={
+                    "access_token": "renewed-access", "refresh_token": "renewed-refresh",
+                    "expires_in": 3600, "token_type": "bearer", "user": USER_RECORD,
+                })
+            if request.url.path == "/auth/v1/user":
+                if request.headers["authorization"] == "Bearer renewed-access":
+                    return httpx.Response(200, json={"id": USER})
+                return httpx.Response(401, json={"error_code": "bad_jwt"})
+            self.assertEqual(request.url.path, "/rest/v1/chats")
+            self.assertEqual(request.url.params["user_id"], f"eq.{USER}")
+            return httpx.Response(200, json=[])
+
+        self.mock_supabase(handle)
+        expired = {"Authorization": "Bearer expired-access"}
+        self.assertEqual(self.client.get(f"{CHAT}/chats", headers=expired).status_code, 401)
+        refreshed = self.client.post(f"{AUTH}/refresh", json={"refresh_token": "current-refresh"})
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertEqual(refreshed.headers["cache-control"], "no-store")
+        session = refreshed.json()
+        self.assertEqual(session["expires_in"], 3600)
+        self.assertEqual(session["refresh_token"], "renewed-refresh")
+        self.assertEqual(session["user"]["id"], USER)
+        self.assertEqual(session["token_type"], "bearer")
+        headers = {"Authorization": f"Bearer {session['access_token']}"}
+        self.assertEqual(self.client.get(f"{CHAT}/chats", headers=headers).status_code, 200)
+
+    def test_refresh_validation_does_not_echo_credentials(self):
+        sentinel = "unexpected-private-input"
+        for body in ({}, {"refresh_token": "  "}, {"refresh_token": {"secret": sentinel}}):
+            with self.subTest(body=body):
+                response = self.client.post(f"{AUTH}/refresh", json=body)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn(sentinel, response.text)
+
+    def test_refresh_errors_distinguish_reauthentication_from_retry(self):
+        current = {}
+        self.mock_supabase(lambda _request: httpx.Response(current["status"], json={
+            "error_code": current["code"], "message": "private-upstream-details",
+        }))
+        cases = [
+            (400, "refresh_token_not_found", 401),
+            (400, "refresh_token_already_used", 401),
+            (404, "session_not_found", 401),
+            (403, "session_expired", 401),
+            (409, "conflict", 409),
+            (429, "over_request_rate_limit", 429),
+            (504, "request_timeout", 503),
+            (200, None, 502),
+        ]
+        for status_code, error_code, expected in cases:
+            with self.subTest(error_code=error_code):
+                current.update(status=status_code, code=error_code)
+                response = self.client.post(f"{AUTH}/refresh", json={"refresh_token": "private-refresh-token"})
+                self.assertEqual(response.status_code, expected)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn("private-", response.text)
+                if expected == 401:
+                    self.assertEqual(response.headers["www-authenticate"], "Bearer")
+                    self.assertIn("Tekrar giriş", response.json()["detail"])
+
     def test_chat_uses_verified_owner_for_all_operations(self):
         def handle(request):
             if request.url.path == "/auth/v1/user":

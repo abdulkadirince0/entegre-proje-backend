@@ -5,7 +5,10 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.core.config import settings
-from .schemas import AuthSession, AuthUser, LoginRequest, RegisterRequest, RegisterResponse
+from .schemas import AuthSession, AuthUser, LoginRequest, RefreshRequest, RegisterRequest, RegisterResponse
+
+
+_REFRESH_ENDPOINT = "token?grant_type=refresh_token"
 
 
 def unauthorized(detail: str) -> HTTPException:
@@ -41,6 +44,17 @@ async def _auth_request(
         raise HTTPException(502, "Kimlik doğrulama servisi geçersiz yanıt verdi.") from exc
     if response.is_success:
         return payload
+    if endpoint == _REFRESH_ENDPOINT:
+        error_code = payload.get("error_code")
+        if response.status_code == 409 or error_code == "conflict":
+            raise HTTPException(409, "Oturum yenileme çakıştı. Biraz sonra tekrar deneyin.")
+        if error_code == "request_timeout":
+            raise HTTPException(503, "Kimlik doğrulama servisi şu anda yanıt veremiyor.")
+        if response.status_code in (400, 401, 403, 422) or error_code in (
+            "refresh_token_not_found", "refresh_token_already_used", "session_expired", "session_not_found",
+        ):
+            raise unauthorized("Oturum yenilenemedi. Tekrar giriş yapın.")
+        raise HTTPException(502, "Oturum yenileme isteği tamamlanamadı.")
     if endpoint.startswith("token") and response.status_code in (400, 401, 403, 422):
         if payload.get("error_code") == "email_not_confirmed":
             raise HTTPException(403, "Önce e-posta adresini doğrulayın.")
@@ -89,6 +103,17 @@ async def login(request: LoginRequest) -> AuthSession:
     payload = await _auth_request("POST", "token?grant_type=password", data={
         "email": request.email, "password": request.password.get_secret_value(),
     })
+    return _read_session(payload)
+
+
+async def refresh(request: RefreshRequest) -> AuthSession:
+    payload = await _auth_request("POST", _REFRESH_ENDPOINT, data={
+        "refresh_token": request.refresh_token.get_secret_value(),
+    })
+    return _read_session(payload)
+
+
+def _read_session(payload: dict) -> AuthSession:
     try:
         return _session(payload, _user(payload.get("user") or {}))
     except (ValidationError, AttributeError) as exc:
