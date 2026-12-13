@@ -1,6 +1,6 @@
 from typing import Annotated, Optional, List, Dict, Any, Literal, Union
 from fastapi import UploadFile
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 
@@ -83,14 +83,14 @@ class ContactFormAction(BaseModel):
         None,
         description="Şirketin doğrulanmış alan adı; protokol ve yol içermeyen biçimde (ör. example.com)",
     )
-    email: str = Field(..., min_length=1, description="Alıcı e-posta adresi")
+    email: Optional[str] = Field(None, min_length=1, description="Doğrulanmış alıcı e-postası veya null")
     subject: str = Field(..., min_length=1, description="E-posta konusu")
     body: str = Field(..., min_length=1, description="Hazırlanan e-posta metni")
     contacts: Optional[ContactChannels] = Field(None, description="Ek doğrulanmış iletişim kanalları")
 
 
 class InputField(BaseModel):
-    name: str = Field(..., min_length=1, description="Alan için benzersiz snake_case anahtar")
+    name: str = Field(..., pattern=r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$", description="Sabit snake_case alan anahtarı")
     label: str = Field(..., min_length=1, description="Kullanıcıya gösterilecek alan etiketi")
     placeholder: str = Field(..., min_length=1, description="Kullanıcıya yol gösterecek örnek veya ipucu")
 
@@ -102,6 +102,7 @@ class InputAction(BaseModel):
 
 
 class FlowchartStep(BaseModel):
+    step: int = Field(..., ge=1, description="Adımın 1'den başlayan sıra numarası")
     title: str = Field(..., min_length=1, description="Akış adımının kısa başlığı")
     description: str = Field(..., min_length=1, description="Akış adımının açıklaması")
 
@@ -109,12 +110,46 @@ class FlowchartStep(BaseModel):
 class FlowchartAction(BaseModel):
     """Arayüzde adım adım gösterilecek sıralı akış şeması aksiyonu."""
     type: Literal["flowchart"] = "flowchart"
-    title: str = Field(..., min_length=1, description="Akış şemasının başlığı")
-    steps: List[FlowchartStep] = Field(..., min_length=2, description="Sıralı akış adımları")
+    title: str = Field("İzlenecek adımlar", min_length=1, description="Akış şemasının başlığı")
+    steps: List[FlowchartStep] = Field(..., min_length=1, description="Sıralı akış adımları")
+
+    @field_validator("steps", mode="before")
+    @classmethod
+    def number_steps(cls, value):
+        if isinstance(value, list):
+            return [
+                {**entry, "step": index} if isinstance(entry, dict) else entry
+                for index, entry in enumerate(value, start=1)
+            ]
+        return value
+
+
+class PetitionDraftAction(BaseModel):
+    """Kullanıcının inceleyip tamamlayabileceği resmî başvuru taslağı."""
+    type: Literal["petition_draft"] = "petition_draft"
+    authority_title: str = Field(..., min_length=1, description="Başvurunun muhatabı")
+    subject: str = Field(..., min_length=1, description="Başvuru konusu")
+    petition_body: str = Field(..., min_length=1, description="Markdown dilekçe metni")
+    placeholders: List[str] = Field(..., description="Resmî kanalda tamamlanacak alanlar")
+    portal_url: Optional[str] = Field(None, description="Doğrulanmış resmî başvuru bağlantısı")
+
+    @field_validator("portal_url", mode="before")
+    @classmethod
+    def only_official_portals(cls, value):
+        if isinstance(value, str):
+            canonical = value.strip().rstrip("/")
+            if canonical in {
+                "https://www.turkiye.gov.tr/tuketici-sikayeti-uygulamasi",
+                "https://tuketicisikayeti.ticaret.gov.tr",
+                "https://www.cimer.gov.tr",
+                "https://cimer.gov.tr",
+            }:
+                return value.strip()
+        return None
 
 
 ChatAction = Annotated[
-    Union[ContactFormAction, InputAction, FlowchartAction],
+    Union[ContactFormAction, InputAction, FlowchartAction, PetitionDraftAction],
     Field(discriminator="type"),
 ]
 
@@ -126,7 +161,7 @@ class ChatMessageResponse(BaseModel):
     summary: str = Field(..., description="Güncellenmiş sohbet özeti (backend tarafından Supabase'de saklanır)")
     action: Optional[ChatAction] = Field(
         None,
-        description="Input, şirket iletişim formu veya adım adım akış şeması aksiyonu",
+        description="Tek bir aksiyon: input, contact_form, flowchart, petition_draft veya null",
     )
     metrics: AIExecutionMetrics = Field(..., description="İstek telemetri ve token metrikleri")
     chat_id: Optional[str] = Field(None, description="İlgili sohbet ID")

@@ -33,7 +33,11 @@ def test_system_prompt():
     assert "Hakkım Var" in HAKKIM_VAR_SYSTEM_PROMPT
     assert "SUMMARY RULES" in HAKKIM_VAR_SYSTEM_PROMPT
     assert "Always return valid JSON" in HAKKIM_VAR_SYSTEM_PROMPT
-    assert '"type": "flowchart"' in HAKKIM_VAR_SYSTEM_PROMPT
+    actions = ('"input"', '"contact_form"', '"flowchart"', '"petition_draft"')
+    assert [HAKKIM_VAR_SYSTEM_PROMPT.index(action) for action in actions] == sorted(
+        HAKKIM_VAR_SYSTEM_PROMPT.index(action) for action in actions
+    )
+    assert "under 100 tokens" in HAKKIM_VAR_SYSTEM_PROMPT
     print("✓ test_system_prompt başarılı.")
 
 
@@ -83,6 +87,42 @@ def test_json_extractor():
     assert p7["action"]["type"] == "flowchart"
     assert p7["action"]["title"] == "Başvuru süreci"
     assert len(p7["action"]["steps"]) == 2
+    assert [step["step"] for step in p7["action"]["steps"]] == [1, 2]
+
+    contact = json.loads(raw5)
+    contact["action"].update(domain=None, email=None, contacts=dict.fromkeys(["web", "phone", "whatsapp", "email"]))
+    assert extract_and_parse_json(json.dumps(contact))["action"]["email"] is None
+
+    petition = {
+        "response": "Taslağı aşağıda bulabilirsiniz.",
+        "summary": "Hakem heyeti taslağı hazırlandı.",
+        "action": {
+            "type": "petition_draft",
+            "authority_title": "Tüketici Hakem Heyeti Başkanlığına",
+            "subject": "Bedel iadesi talebi",
+            "petition_body": "**Başvuran:** [AD SOYAD]\n**Talep:** Bedel iadesi.",
+            "placeholders": ["[AD SOYAD]"],
+            "portal_url": "https://www.turkiye.gov.tr/tuketici-sikayeti-uygulamasi",
+        },
+    }
+    parsed = extract_and_parse_json(json.dumps(petition))
+    assert parsed["action"] == petition["action"]
+    petition["action"]["portal_url"] = "https://www.turkiye.gov.tr.example.com/"
+    assert extract_and_parse_json(json.dumps(petition))["action"]["portal_url"] is None
+    petition["action"].pop("petition_body")
+    parsed = extract_and_parse_json(json.dumps(petition))
+    assert parsed["action"] is None and parsed["response"] == petition["response"]
+
+    flow = json.loads(raw7)
+    del flow["action"]["title"]
+    flow["action"]["steps"][0]["step"] = 3
+    parsed = extract_and_parse_json(json.dumps(flow))
+    assert parsed["action"]["title"] == "İzlenecek adımlar"
+    assert [step["step"] for step in parsed["action"]["steps"]] == [1, 2]
+
+    action_schema = app.openapi()["components"]["schemas"]["ChatMessageResponse"]["properties"]["action"]
+    discriminator = next(item["discriminator"] for item in action_schema["anyOf"] if "discriminator" in item)
+    assert set(discriminator["mapping"]) == {"input", "contact_form", "flowchart", "petition_draft"}
     print("✓ test_json_extractor başarılı.")
 
 

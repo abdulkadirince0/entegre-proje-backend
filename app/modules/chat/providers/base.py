@@ -1,7 +1,7 @@
 import json
 import re
 from typing import Optional, Dict, Any
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from app.modules.chat.schemas import AIExecutionMetrics, VisualAnalysis, ChatAction
 
 _CHAT_ACTION_ADAPTER = TypeAdapter(ChatAction)
@@ -56,7 +56,7 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
         if isinstance(action, dict):
             try:
                 normalized_action = _CHAT_ACTION_ADAPTER.validate_python(action).model_dump()
-            except Exception:
+            except ValidationError:
                 normalized_action = None
         return {
             "response": str(data.get("response", "")).strip(),

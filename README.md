@@ -266,6 +266,14 @@ Multipart isteğinde `chat_id` yerine `conversation_id` da kabul edilir. Yalnız
 
 Görselli yanıtlarda `attachments` alanı dosya kimliğini, MIME türünü, boyutunu, süreli imzalı URL'yi ve kaydedilen analiz sonucunu içerir. Eski bir sohbetin mesajları listelendiğinde bu URL Storage üzerinden yeniden üretilir; veritabanında signed URL saklanmaz.
 
+Her sohbet yanıtı Markdown biçimli `response` ve kısa `summary` döndürür. İsteğe bağlı `action`, `type` alanına göre tek bir nesnedir.
+
+- `input` gerekli bilgileri `fields` içinde listeler.
+- `contact_form` şirket mesajını hazırlar. Doğrulanamayan adres ve iletişim alanları `null` dönebilir.
+- `flowchart` adımları `steps` içinde verir. `step` sırası 1'den başlar ve mevcut `title` alanı da döner.
+- `petition_draft` muhatap, konu, Markdown taslak, kişisel bilgi yer tutucuları ve varsa resmî başvuru bağlantısını verir.
+- Genel yanıtlar `action: null` döndürür. Görselli mesajların ek analiz ve dosya alanları da yanıt sözleşmesinde bulunur.
+
 #### Sağlayıcı Havuzu Durumu
 ```http
 GET /api/v1/chat/providers
