@@ -130,7 +130,10 @@ class PetitionDraftAction(BaseModel):
     authority_title: str = Field(..., min_length=1, description="Başvurunun muhatabı")
     subject: str = Field(..., min_length=1, description="Başvuru konusu")
     petition_body: str = Field(..., min_length=1, description="Markdown dilekçe metni")
-    placeholders: List[str] = Field(..., description="Resmî kanalda tamamlanacak alanlar")
+    placeholders: List[Union[str, "PetitionPlaceholder"]] = Field(
+        default_factory=list,
+        description="Eski metin veya yeni standardized nesne placeholderları",
+    )
     portal_url: Optional[str] = Field(None, description="Doğrulanmış resmî başvuru bağlantısı")
 
     @field_validator("portal_url", mode="before")
@@ -148,8 +151,55 @@ class PetitionDraftAction(BaseModel):
         return None
 
 
+class PetitionPlaceholder(BaseModel):
+    """Frontend tarafından doldurulacak standart dilekçe alanı."""
+    key: Literal[
+        "name",
+        "surname",
+        "identity_number",
+        "phone_number",
+        "address",
+        "email",
+        "date",
+        "signature",
+    ]
+    label: str = Field(..., min_length=1)
+
+
+class EvidenceReference(BaseModel):
+    """Frontend tarafından görüntülenebilir kanıt referansı."""
+    attachment_id: str
+    name: str
+    url: Optional[str] = None
+
+
+class CaseStrengthFinding(BaseModel):
+    """Davayı destekleyen veya zayıflatan tek bulgu."""
+    description: str = Field(..., min_length=1)
+    reference: Optional[Union[str, List[EvidenceReference]]] = None
+
+
+class CaseStrengthAction(BaseModel):
+    """Mevcut dava bağlamına göre tarafsız kuvvet değerlendirmesi."""
+    type: Literal["case_strength"] = "case_strength"
+    rate: int = Field(..., ge=0, le=100)
+    explanation: str = Field(..., min_length=1)
+    positives: List[CaseStrengthFinding] = Field(default_factory=list)
+    negatives: List[CaseStrengthFinding] = Field(default_factory=list)
+    recommendations: str = Field(..., min_length=1)
+
+
+PetitionDraftAction.model_rebuild()
+
+
 ChatAction = Annotated[
-    Union[ContactFormAction, InputAction, FlowchartAction, PetitionDraftAction],
+    Union[
+        ContactFormAction,
+        InputAction,
+        FlowchartAction,
+        PetitionDraftAction,
+        CaseStrengthAction,
+    ],
     Field(discriminator="type"),
 ]
 MAX_CHAT_ACTIONS = 2

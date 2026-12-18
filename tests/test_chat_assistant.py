@@ -34,11 +34,11 @@ def test_system_prompt():
     assert "Hakkım Var" in HAKKIM_VAR_SYSTEM_PROMPT
     assert "SUMMARY RULES" in HAKKIM_VAR_SYSTEM_PROMPT
     assert "Always return valid JSON" in HAKKIM_VAR_SYSTEM_PROMPT
-    for index, action in enumerate(("input", "contact_form", "flowchart", "petition_draft"), start=1):
+    for index, action in enumerate(("input", "contact_form", "flowchart", "petition_draft", "case_strength"), start=1):
         assert f'{index}. "{action}"' in HAKKIM_VAR_SYSTEM_PROMPT
     assert '"actions": []' in HAKKIM_VAR_SYSTEM_PROMPT
     assert 'zero, one, or two entries' in HAKKIM_VAR_SYSTEM_PROMPT
-    assert "under 100 tokens" in HAKKIM_VAR_SYSTEM_PROMPT
+    assert "100–400 tokens" in HAKKIM_VAR_SYSTEM_PROMPT
     print("✓ test_system_prompt başarılı.")
 
 
@@ -129,6 +129,31 @@ def test_json_extractor():
     flowchart = parsed["actions"][0]
     draft = {**petition["action"], "petition_body": body}
     company = contact["action"]
+    case_strength = {
+        "type": "case_strength",
+        "rate": 72,
+        "explanation": "Fatura ve tarih bilgileri davayı destekliyor.",
+        "positives": [{
+            "description": "Faturada satın alma tarihi ve tutar açık.",
+            "reference": "11111111-1111-1111-1111-111111111111",
+        }],
+        "negatives": [{
+            "description": "Üründeki ayıbın nedeni henüz belgelendirilmemiş.",
+            "reference": None,
+        }],
+        "recommendations": "Teknik inceleme belgesi ve satış fişi temin edin.",
+    }
+    parsed = extract_and_parse_json(json.dumps({
+        "response": "Dava güçlü yönleri ve eksikleriyle değerlendirildi.",
+        "summary": "Davada güç ve zayıflıklar değerlendirildi.",
+        "action": case_strength,
+    }))
+    assert parsed["actions"][0] == case_strength
+    parsed = extract_and_parse_json(json.dumps({
+        "response": "Değerlendirme",
+        "actions": [case_strength, flowchart],
+    }))
+    assert [item["type"] for item in parsed["actions"]] == ["case_strength", "flowchart"]
     mixed = {"response": "Yanıt", "actions": [None, draft, draft, company, flowchart]}
     result = extract_and_parse_json(json.dumps(mixed))
     assert [item["type"] for item in result["actions"]] == ["petition_draft", "flowchart"]
@@ -146,7 +171,7 @@ def test_json_extractor():
     assert actions_schema["type"] == "array"
     assert actions_schema["maxItems"] == 2
     assert set(actions_schema["items"]["discriminator"]["mapping"]) == {
-        "input", "contact_form", "flowchart", "petition_draft",
+        "input", "contact_form", "flowchart", "petition_draft", "case_strength",
     }
     try:
         ProviderResult(response_text="Yanıt", summary_text="", provider="gemini", model="test",

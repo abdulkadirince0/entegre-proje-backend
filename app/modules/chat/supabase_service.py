@@ -341,6 +341,93 @@ class SupabaseService:
             return []
 
     @classmethod
+    async def get_chat_image_context(cls, chat_id: str) -> List[Dict[str, Any]]:
+        """Sohbetteki tüm görsellerin metadata ve analiz bağlamını döndürür."""
+        if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
+            return []
+        url = (
+            f"{cls._clean_base_url()}/attachments?chat_id=eq.{chat_id}"
+            "&select=id,created_at,attachment_analyses(result,created_at)&order=created_at.asc"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get(url, headers=cls._get_headers())
+            if res.status_code != 200:
+                return []
+            context = []
+            for item in res.json():
+                analyses = item.pop("attachment_analyses", []) or []
+                analysis = analyses[0] if isinstance(analyses, list) and analyses else None
+                context.append({
+                    "attachment_id": str(item["id"]),
+                    "created_at": item.get("created_at"),
+                    "analysis": analysis.get("result") if isinstance(analysis, dict) else None,
+                })
+            return context
+        except Exception as exc:
+            logger.error(f"Sohbet görsel bağlamı alınamadı: {exc}")
+            return []
+
+    @classmethod
+    async def hydrate_action_references(
+        cls,
+        chat_id: str,
+        action: Dict[str, Any],
+        attachments: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Case strength action'ındaki attachment ID'lerini signed URL ve isimlere dönüştürür."""
+        if not isinstance(action, dict) or action.get("type") != "case_strength":
+            return action
+
+        if attachments is None:
+            attachments = await cls.get_chat_attachments(chat_id)
+        by_id = {
+            str(item["id"]): item
+            for item in attachments
+            if item.get("id") is not None
+        }
+
+        def hydrate_finding(finding: Any) -> Any:
+            if not isinstance(finding, dict):
+                return finding
+            reference = finding.get("reference")
+            if not isinstance(reference, str) or not reference.strip():
+                finding["reference"] = None
+                return finding
+
+            references = []
+            seen = set()
+            for raw_id in reference.split(","):
+                attachment_id = raw_id.strip()
+                if not attachment_id or attachment_id in seen:
+                    continue
+                seen.add(attachment_id)
+                attachment = by_id.get(attachment_id)
+                if not attachment:
+                    continue
+                signed_url = attachment.get("url")
+                if not signed_url:
+                    continue
+                suffix = attachment_id.replace("-", "")[-8:]
+                references.append({
+                    "attachment_id": attachment_id,
+                    "name": f"Görsel-{suffix}",
+                    "url": signed_url,
+                })
+            finding["reference"] = references or None
+            return finding
+
+        action["positives"] = [
+            hydrate_finding(finding)
+            for finding in action.get("positives", [])
+        ]
+        action["negatives"] = [
+            hydrate_finding(finding)
+            for finding in action.get("negatives", [])
+        ]
+        return action
+
+    @classmethod
     async def log_ai_request(cls, chat_id: Optional[str], metrics: AIExecutionMetrics) -> bool:
         """Her AI çağrısının telemetri ve hata verisini ai_request_logs tablosuna kaydeder."""
         if not cls.is_configured():
@@ -434,6 +521,11 @@ class SupabaseService:
                             message["type"] = "message"
                         if message["type"] == "action":
                             message["content"] = json.loads(message["content"])
+                            message["content"] = await cls.hydrate_action_references(
+                                chat_id,
+                                message["content"],
+                                attachments,
+                            )
                         message["attachments"] = by_message.get(str(message["id"]), [])
                     return messages
                 logger.warning(f"Supabase get_chat_messages hatası: {res.status_code} - {res.text}")

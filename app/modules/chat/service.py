@@ -14,6 +14,7 @@ from app.modules.chat.schemas import (
     ChatMessagesResponse,
     ChatDeleteResponse,
     AttachmentItem,
+    CaseStrengthAction,
 )
 from app.modules.chat.providers.director import director
 from app.modules.chat.providers.base import ChatProvidersUnavailable
@@ -46,12 +47,30 @@ class ChatService:
                 raise HTTPException(404, "Sohbet bulunamadı.")
             summary = chat_record.get("summary") or ""
 
+        message_id = str(uuid.uuid4())
+        attachment_id = str(uuid.uuid4()) if image_bytes else None
         model_summary = summary
-        if SupabaseService.is_valid_uuid(chat_id) and not (image_bytes or request.image_base64 or request.image_url):
-            latest_analysis = await SupabaseService.get_latest_visual_analysis(chat_id)
-            if latest_analysis:
-                context = json.dumps(latest_analysis, ensure_ascii=False)[:2400]
-                model_summary = f"{summary}\nÖnceki görselin kayıtlı gözlemleri: {context}"
+        if SupabaseService.is_valid_uuid(chat_id):
+            image_context = await SupabaseService.get_chat_image_context(chat_id)
+            if image_bytes and attachment_id:
+                image_context.append({
+                    "attachment_id": attachment_id,
+                    "created_at": None,
+                    "analysis": None,
+                    "source": "current_upload",
+                })
+            if image_context:
+                context = json.dumps(image_context, ensure_ascii=False)
+                model_summary = f"{summary}\nGörsel kanıt bağlamı:\n{context}"
+        elif image_bytes and attachment_id:
+            image_context = [{
+                "attachment_id": attachment_id,
+                "created_at": None,
+                "analysis": None,
+                "source": "current_upload",
+            }]
+            context = json.dumps(image_context, ensure_ascii=False)
+            model_summary = f"{summary}\nGörsel kanıt bağlamı:\n{context}"
         result, metrics = await director.execute_chat(
             message=message,
             summary=model_summary,
@@ -76,7 +95,6 @@ class ChatService:
                 raise HTTPException(503, "Sohbet kaydı oluşturulamadı.")
             chat_id = str(chat_record["id"])
 
-        message_id = str(uuid.uuid4())
         messages = [
             {"id": message_id, "role": "user", "content": message, "type": "message"},
             {"id": str(uuid.uuid4()), "role": "assistant", "content": result.response_text, "type": "message"},
@@ -94,7 +112,6 @@ class ChatService:
         message_write_attempted = False
         try:
             if image_bytes:
-                attachment_id = str(uuid.uuid4())
                 mime_type = image_mime_type or "application/octet-stream"
                 extension = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(mime_type, "img")
                 storage_path = f"chats/{chat_id}/{message_id}/{attachment_id}.{extension}"
@@ -136,11 +153,22 @@ class ChatService:
                     "analysis": analysis_record,
                 }))
 
+            hydrated_actions = []
+            for action in result.actions:
+                action_data = action.model_dump(mode="json")
+                if action.type == "case_strength":
+                    action_data = await SupabaseService.hydrate_action_references(
+                        chat_id,
+                        action_data,
+                    )
+                    action = CaseStrengthAction.model_validate(action_data)
+                hydrated_actions.append(action)
+
             response = ChatMessageResponse(
                 success=True,
                 response=result.response_text,
                 summary=result.summary_text,
-                actions=result.actions,
+                actions=hydrated_actions,
                 metrics=metrics,
                 chat_id=chat_id,
                 attachments=attachments,

@@ -74,6 +74,15 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
             seen.add(action.type)
             has_draft |= is_draft
         actions = actions[:MAX_CHAT_ACTIONS]
+        if len(actions) == 2:
+            types = {action.type for action in actions}
+            permitted_pairs = {
+                frozenset({"flowchart", "contact_form"}),
+                frozenset({"flowchart", "petition_draft"}),
+                frozenset({"case_strength", "flowchart"}),
+            }
+            if frozenset(types) not in permitted_pairs:
+                actions = [actions[0]]
         for action in actions:
             if isinstance(action, PetitionDraftAction):
                 body = action.petition_body.strip()
