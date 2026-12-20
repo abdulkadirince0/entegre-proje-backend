@@ -2,7 +2,7 @@ import time
 import httpx
 from typing import Optional, Dict, Any
 
-from app.modules.chat.prompts import HAKKIM_VAR_SYSTEM_PROMPT
+from app.modules.chat.prompts import chat_system_prompt
 from app.modules.chat.providers.base import (
     ProviderResult,
     QuotaExceededError,
@@ -24,6 +24,8 @@ class GroqProvider:
         image_base64: Optional[str] = None,
         image_url: Optional[str] = None,
         timeout_seconds: float = 20.0,
+        *,
+        generate_title: bool = False,
     ) -> ProviderResult:
         start_time = time.perf_counter()
         headers = {
@@ -38,7 +40,7 @@ class GroqProvider:
             user_content = "[Kullanıcı bir ürün/kanıt fotoğrafı ekledi]\n" + user_content
 
         messages = [
-            {"role": "system", "content": HAKKIM_VAR_SYSTEM_PROMPT},
+            {"role": "system", "content": chat_system_prompt(generate_title=generate_title)},
             {"role": "user", "content": user_content},
         ]
 
@@ -84,6 +86,7 @@ class GroqProvider:
             response_text=parsed["response"],
             summary_text=parsed["summary"],
             actions=parsed["actions"],
+            title=parsed["title"] if generate_title else None,
             provider="groq",
             model=model,
             input_tokens=input_tokens,

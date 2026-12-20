@@ -78,6 +78,8 @@ class AIDirector:
         image_url: Optional[str] = None,
         image_bytes: Optional[bytes] = None,
         image_mime_type: Optional[str] = None,
+        *,
+        generate_title: bool = False,
     ) -> Tuple[ProviderResult, AIExecutionMetrics]:
         """Tüm sağlayıcılar ve anahtarlar arasında akıllı rotasyon yaparak yanıt üretir."""
         total_start = time.perf_counter()
@@ -117,6 +119,7 @@ class AIDirector:
                             result = await GeminiProvider.generate(
                                 api_key=api_key,
                                 model=model_name,
+                                generate_title=generate_title,
                                 message=message,
                                 summary=summary,
                                 image_base64=image_base64,
@@ -128,6 +131,7 @@ class AIDirector:
                             result = await GroqProvider.generate(
                                 api_key=api_key,
                                 model=model_name,
+                                generate_title=generate_title,
                                 message=message,
                                 summary=summary,
                                 image_base64=image_base64,
@@ -137,6 +141,7 @@ class AIDirector:
                             result = await OpenRouterProvider.generate(
                                 api_key=api_key,
                                 model=model_name,
+                                generate_title=generate_title,
                                 message=message,
                                 summary=summary,
                                 image_base64=image_base64,
@@ -212,6 +217,7 @@ class AIDirector:
                             result = await GeminiProvider.generate(
                                 api_key=api_key,
                                 model=d_model,
+                                generate_title=generate_title,
                                 message=message,
                                 summary=summary,
                                 image_base64=image_base64,

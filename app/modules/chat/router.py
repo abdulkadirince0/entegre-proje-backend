@@ -2,7 +2,7 @@ from typing import Annotated, Optional
 from pathlib import Path
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
@@ -17,6 +17,7 @@ from app.modules.chat.schemas import (
     ChatListResponse,
     ChatMessagesResponse,
     ChatDeleteResponse,
+    ChatAttachmentsResponse,
 )
 from app.modules.chat.service import ChatService
 from app.modules.chat.providers.base import ChatProvidersUnavailable
@@ -252,6 +253,26 @@ async def get_chat_messages(chat_id: str, user_id: CurrentUser):
             },
         )
     return result
+
+
+@router.get(
+    "/chats/{chat_id}/attachments",
+    response_model=ChatAttachmentsResponse,
+    summary="Sohbet görsellerini analizleriyle getir",
+    description="Sohbet sahibine görselleri, süreli imzalı bağlantıları ve kayıtlı analizleri döndürür.",
+    responses={
+        400: {"description": "Geçersiz sohbet kimliği."},
+        401: {"description": "Oturum gerekli."},
+        404: {"description": "Sohbet bulunamadı."},
+        503: {"description": "Sohbet depolama servisi kullanılamıyor."},
+    },
+)
+async def get_chat_attachments(chat_id: str, user_id: CurrentUser, response: Response):
+    err = _validate_chat_access(chat_id=chat_id)
+    if err:
+        return err
+    response.headers["Cache-Control"] = "private, no-store"
+    return await ChatService.list_chat_attachments(chat_id, user_id=user_id)
 
 
 @router.delete(

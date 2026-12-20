@@ -105,6 +105,7 @@ STANDARDIZED PERSONAL INFORMATION PLACEHOLDERS:
 - Never reproduce or request actual sensitive personal information.
 - The frontend/backend is responsible for filling these placeholders.
 - Keep the petition content exclusively inside this action.
+- Put the full draft only in "petition_body". In "response", give only a short introduction.
 
 5. "case_strength" — Evidence-based case strength assessment.
 - Use when the user explicitly or implicitly requests an evaluation of their legal position, whether they are justified, the strength of their case, or the sufficiency of their evidence.
@@ -129,6 +130,7 @@ FIELD RULES:
 
 - "explanation":
   A Markdown-formatted overall assessment explaining why the score was assigned.
+  Use short paragraphs and Markdown emphasis for central findings when useful.
   Discuss the relevant facts, legal grounds, evidence quality, uncertainties, and possible counterarguments.
   Distinguish verified information from user statements and assumptions.
   Keep the assessment clear, objective, and proportionate to the available evidence.
@@ -153,6 +155,7 @@ FIELD RULES:
 
 - "recommendations":
   Markdown-formatted practical recommendations explaining what the user should provide, document, verify, or do to strengthen their position.
+  Use a Markdown list for distinct next steps, with the most important step first.
   Focus on actionable and relevant next steps.
   Do not request personal identifiers or sensitive personal information through chat.
   Do not recommend unnecessary evidence collection.
@@ -258,3 +261,13 @@ OUTPUT CONSISTENCY:
 - Never include Markdown code fences around the JSON output.
 - Follow the action count and combination restrictions exactly.
 - Ensure every required field is present and every field has the correct data type."""
+
+
+def chat_system_prompt(*, generate_title: bool) -> str:
+    if generate_title:
+        return HAKKIM_VAR_SYSTEM_PROMPT + (
+            '\nThis is the first turn of a new chat. Include a top-level "title" string in the same JSON. '
+            'Use a short, specific plain-text title in the user\'s language (up to 50 characters). '
+            'Describe the main topic without personal identifiers, Markdown, or quotation marks.'
+        )
+    return HAKKIM_VAR_SYSTEM_PROMPT + '\nThis is an existing chat. Omit the top-level "title" field.'

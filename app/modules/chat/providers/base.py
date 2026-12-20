@@ -46,12 +46,21 @@ class ProviderResult(BaseModel):
     latency_ms: float = 0.0
     visual_analysis: Optional[VisualAnalysis] = None
     actions: ChatActions = Field(default_factory=list)
+    title: Optional[str] = None
+
+
+def petition_intro(response: str, body: str) -> str:
+    body_parts = body.split()
+    if body_parts:
+        body_pattern = r"\s+".join(map(re.escape, body_parts))
+        response = re.sub(body_pattern, "", response).strip()
+    return response or "Dilekçe taslağınız hazır."
 
 
 def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, Any]:
     """Modelden dönen metni akıllıca JSON olarak ayrıştırır; markdown bloklarını temizler."""
     if not text:
-        return {"response": "", "summary": default_summary, "actions": []}
+        return {"response": "", "summary": default_summary, "actions": [], "title": None}
 
     def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
         response = str(data.get("response") or "").strip()
@@ -85,13 +94,14 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
                 actions = [actions[0]]
         for action in actions:
             if isinstance(action, PetitionDraftAction):
-                body = action.petition_body.strip()
-                if body and body not in response:
-                    response = "\n\n".join(part for part in (response, body) if part)
+                response = petition_intro(response, action.petition_body)
+        raw_title = data.get("title")
+        title = " ".join(raw_title.split())[:50].strip() if isinstance(raw_title, str) else ""
         return {
             "response": response,
             "summary": str(data.get("summary", default_summary)).strip(),
             "actions": [action.model_dump() for action in actions],
+            "title": title or None,
         }
 
     cleaned = text.strip()
@@ -123,4 +133,5 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
         "response": cleaned,
         "summary": default_summary,
         "actions": [],
+        "title": None,
     }

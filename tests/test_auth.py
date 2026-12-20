@@ -177,6 +177,57 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(res.status_code, expected_status)
             self.assertEqual(res.json()["detail"], expected_detail)
 
+    def test_chat_attachments_require_owner_and_standardize_visual_analysis(self):
+        attachment_id = "22222222-2222-4222-8222-2222c0d4d6c7"
+        created_at = "2026-12-20T00:00:00Z"
+        analysis = {
+            "description": "Ekranda çizik görünüyor.",
+            "detected_issues": [{"type": "çizik", "location": "ekran", "severity": "düşük"}],
+            "observations": ["Ekrandaki iz görünür."],
+            "limitations": ["Nedeni fotoğraftan belirlenemez."],
+        }
+        signed_paths = []
+
+        def handle(request):
+            path = request.url.path
+            if path == "/auth/v1/user":
+                user_id = USER if request.headers["authorization"] == "Bearer owner" else OTHER
+                return httpx.Response(200, json={"id": user_id})
+            if path == "/rest/v1/chats":
+                owned = request.url.params["user_id"] == f"eq.{USER}"
+                return httpx.Response(200, json=[{"id": CHAT_ID}] if owned else [])
+            if path == "/rest/v1/attachments":
+                self.assertEqual(request.url.params["chat_id"], f"eq.{CHAT_ID}")
+                return httpx.Response(200, json=[{
+                    "id": attachment_id, "message_id": CHAT_ID, "created_at": created_at,
+                    "file_name": "telefon.png", "mime_type": "image/png", "file_size": 16,
+                    "storage_path": f"chats/{CHAT_ID}/telefon.png",
+                    "attachment_analyses": [{
+                        "id": "analysis-id", "model": "gemini", "created_at": created_at,
+                        "result": json.dumps(analysis),
+                    }],
+                }])
+            self.assertIn("/storage/v1/object/sign/", path)
+            self.assertTrue(path.endswith(f"/chats/{CHAT_ID}/telefon.png"))
+            signed_paths.append(path)
+            return httpx.Response(200, json={"signedURL": "/object/sign/chat-images/telefon.png?token=mock"})
+
+        self.mock_supabase(handle)
+        endpoint = f"{CHAT}/chats/{CHAT_ID}/attachments"
+        self.assertEqual(self.client.get(endpoint).status_code, 401)
+        self.assertEqual(self.client.get(endpoint, headers={"Authorization": "Bearer other"}).status_code, 404)
+        self.assertEqual(signed_paths, [])
+        response = self.client.get(endpoint, headers={"Authorization": "Bearer owner"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        self.assertEqual(response.json()["count"], 1)
+        item = response.json()["attachments"][0]
+        self.assertEqual(item["name"], "Görsel - c0d4d6c7")
+        self.assertEqual(item["analysis"]["result"], analysis)
+        self.assertTrue(item["url"].startswith("https://example.supabase.co/storage/v1/object/sign/"))
+        self.assertNotIn("storage_path", item)
+        self.assertEqual(len(signed_paths), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

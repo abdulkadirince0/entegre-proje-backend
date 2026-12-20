@@ -1,6 +1,6 @@
 from typing import Annotated, Optional, List, Dict, Any, Literal, Union
 from fastapi import UploadFile
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 
@@ -183,10 +183,10 @@ class CaseStrengthAction(BaseModel):
     """Mevcut dava bağlamına göre tarafsız kuvvet değerlendirmesi."""
     type: Literal["case_strength"] = "case_strength"
     rate: int = Field(..., ge=0, le=100)
-    explanation: str = Field(..., min_length=1)
+    explanation: str = Field(..., min_length=1, description="Markdown biçiminde vaka değerlendirmesi")
     positives: List[CaseStrengthFinding] = Field(default_factory=list)
     negatives: List[CaseStrengthFinding] = Field(default_factory=list)
-    recommendations: str = Field(..., min_length=1)
+    recommendations: str = Field(..., min_length=1, description="Markdown biçiminde öneriler")
 
 
 PetitionDraftAction.model_rebuild()
@@ -216,6 +216,7 @@ class ChatMessageResponse(BaseModel):
     )
     metrics: AIExecutionMetrics = Field(..., description="İstek telemetri ve token metrikleri")
     chat_id: Optional[str] = Field(None, description="İlgili sohbet ID")
+    title: Optional[str] = Field(None, description="İlk yanıtta kaydedilen sohbet başlığı")
     attachments: List["AttachmentItem"] = Field(
         default_factory=list,
         description="Bu mesajla kaydedilen görseller"
@@ -242,7 +243,11 @@ class AttachmentAnalysisItem(BaseModel):
     created_at: str
 
 
-class AttachmentItem(BaseModel):
+def attachment_name(attachment_id: str) -> str:
+    return f"Görsel - {attachment_id[-8:]}"
+
+
+class AttachmentDetails(BaseModel):
     id: str
     message_id: str
     type: str = "image"
@@ -251,7 +256,40 @@ class AttachmentItem(BaseModel):
     file_name: str
     file_size: int
     created_at: str
+
+    @computed_field(description="Görsel - {ek kimliğinin son sekiz karakteri}")
+    @property
+    def name(self) -> str:
+        return attachment_name(self.id)
+
+
+class AttachmentItem(AttachmentDetails):
     analysis: Optional[AttachmentAnalysisItem] = None
+
+
+class ChatAttachmentAnalysis(BaseModel):
+    id: str
+    model: str
+    result: VisualAnalysis
+    created_at: str
+
+    @field_validator("result", mode="before")
+    @classmethod
+    def decode_result(cls, value):
+        if isinstance(value, str):
+            return VisualAnalysis.model_validate_json(value)
+        return value
+
+
+class ChatAttachmentItem(AttachmentDetails):
+    analysis: Optional[ChatAttachmentAnalysis] = None
+
+
+class ChatAttachmentsResponse(BaseModel):
+    success: bool = True
+    chat_id: str
+    count: int
+    attachments: List[ChatAttachmentItem]
 
 
 class ProviderStatus(BaseModel):

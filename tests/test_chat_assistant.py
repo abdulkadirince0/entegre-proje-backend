@@ -11,7 +11,7 @@ from app.main import app
 from app.modules.chat.supabase_service import SupabaseService
 
 TEST_USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-from app.modules.chat.prompts import HAKKIM_VAR_SYSTEM_PROMPT
+from app.modules.chat.prompts import HAKKIM_VAR_SYSTEM_PROMPT, chat_system_prompt
 from app.modules.chat.schemas import AIExecutionMetrics, ChatMessageRequest
 from app.modules.chat.router import (
     send_chat_message,
@@ -37,6 +37,8 @@ def test_system_prompt():
     for index, action in enumerate(("input", "contact_form", "flowchart", "petition_draft", "case_strength"), start=1):
         assert f'{index}. "{action}"' in HAKKIM_VAR_SYSTEM_PROMPT
     assert '"actions": []' in HAKKIM_VAR_SYSTEM_PROMPT
+    assert 'Include a top-level "title"' in chat_system_prompt(generate_title=True)
+    assert 'Omit the top-level "title"' in chat_system_prompt(generate_title=False)
     assert 'zero, one, or two entries' in HAKKIM_VAR_SYSTEM_PROMPT
     assert "100–400 tokens" in HAKKIM_VAR_SYSTEM_PROMPT
     print("✓ test_system_prompt başarılı.")
@@ -109,9 +111,11 @@ def test_json_extractor():
     parsed = extract_and_parse_json(json.dumps(petition))
     assert parsed["actions"][0] == petition["action"]
     body = petition["action"]["petition_body"]
-    assert parsed["response"] == f'{petition["response"]}\n\n{body}'
-    with_body = {**petition, "response": parsed["response"]}
-    assert extract_and_parse_json(json.dumps(with_body))["response"].count(body) == 1
+    assert parsed["response"] == petition["response"]
+    with_body = {**petition, "response": f'{petition["response"]}\n\n{body}'}
+    assert extract_and_parse_json(json.dumps(with_body))["response"] == petition["response"]
+    assert extract_and_parse_json(json.dumps({**petition, "response": body}))["response"] == "Dilekçe taslağınız hazır."
+    assert extract_and_parse_json('{"title":"  Telefon   iadesi  "} ')["title"] == "Telefon iadesi"
     petition["action"]["portal_url"] = "https://www.turkiye.gov.tr.example.com/"
     assert extract_and_parse_json(json.dumps(petition))["actions"][0]["portal_url"] is None
     petition["action"].pop("petition_body")
@@ -157,7 +161,7 @@ def test_json_extractor():
     mixed = {"response": "Yanıt", "actions": [None, draft, draft, company, flowchart]}
     result = extract_and_parse_json(json.dumps(mixed))
     assert [item["type"] for item in result["actions"]] == ["petition_draft", "flowchart"]
-    assert result["response"].count(body) == 1
+    assert result["response"] == mixed["response"]
     mixed["actions"].append(form)
     result = extract_and_parse_json(json.dumps(mixed))
     assert result["actions"] == [form]
@@ -258,7 +262,7 @@ async def test_chat_message_endpoint():
     with patch.object(SupabaseService, "is_configured", return_value=True), \
          patch.object(SupabaseService, "create_chat", new=AsyncMock(return_value={"id": TEST_USER})), \
          patch.object(SupabaseService, "save_messages", new=AsyncMock(return_value=True)), \
-         patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
+         patch.object(SupabaseService, "get_chat_image_context", new=AsyncMock(return_value=[])), \
          patch.object(SupabaseService, "update_chat_summary", new=AsyncMock(return_value=True)), \
          patch.object(SupabaseService, "log_ai_request", new=AsyncMock(return_value=True)):
         res = await send_chat_message(req, TEST_USER)
@@ -309,7 +313,7 @@ async def test_supabase_automatic_sync():
 
     with patch.object(SupabaseService, "is_configured", return_value=True), \
          patch.object(SupabaseService, "get_chat", side_effect=mock_get_chat), \
-         patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
+         patch.object(SupabaseService, "get_chat_image_context", new=AsyncMock(return_value=[])), \
          patch.object(SupabaseService, "save_messages", side_effect=mock_save_messages), \
          patch.object(SupabaseService, "update_chat_summary", side_effect=mock_update_summary), \
          patch.object(SupabaseService, "log_ai_request", side_effect=mock_log_ai):
@@ -323,6 +327,7 @@ async def test_supabase_automatic_sync():
 
         assert res.success is True
         assert res.chat_id == "chat-uuid-123"
+        assert res.title is None
         # 1. Kullanıcı ve Asistan mesajlarının ikisi de Supabase'e kaydedildi mi?
         assert len(saved_messages) == 2
         assert saved_messages[0]["role"] == "user"
@@ -354,7 +359,7 @@ async def test_failed_chat_reply_and_retry_persist_only_success():
 
     with patch.object(SupabaseService, "is_configured", return_value=True), \
          patch.object(SupabaseService, "get_chat", new=AsyncMock(return_value={"id": chat_id})), \
-         patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
+         patch.object(SupabaseService, "get_chat_image_context", new=AsyncMock(return_value=[])), \
          patch.object(SupabaseService, "create_chat", new_callable=AsyncMock) as create_chat, \
          patch.object(SupabaseService, "save_messages", new=AsyncMock(return_value=True)) as save, \
          patch.object(SupabaseService, "update_chat_summary", new_callable=AsyncMock) as update_summary, \
@@ -423,17 +428,21 @@ async def test_multiple_actions_persistence():
         return True
 
     with patch.object(SupabaseService, "is_configured", return_value=True), \
-         patch.object(SupabaseService, "create_chat", new=AsyncMock(return_value={"id": chat_id})), \
+         patch.object(SupabaseService, "create_chat", new=AsyncMock(return_value={"id": chat_id})) as create_chat, \
          patch.object(SupabaseService, "save_messages", side_effect=mock_save_messages), \
-         patch.object(SupabaseService, "get_latest_visual_analysis", new=AsyncMock(return_value=None)), \
+         patch.object(SupabaseService, "get_chat_image_context", new=AsyncMock(return_value=[])), \
          patch.object(SupabaseService, "update_chat_summary", new=AsyncMock(return_value=True)), \
          patch.object(SupabaseService, "log_ai_request", new=AsyncMock(return_value=True)), \
-         patch("app.modules.chat.service.director.execute_chat", new=AsyncMock(return_value=(result, metrics))):
+         patch("app.modules.chat.service.director.execute_chat", new=AsyncMock(return_value=(result, metrics))) as execute:
+        result.title = "İade başvurusu"
         response = await ChatService.handle_message(
             ChatMessageRequest(message="Başvuru nasıl yapılır ve dilekçe metni nasıl olmalı?"),
             user_id=TEST_USER,
         )
 
+    assert execute.await_args.kwargs["generate_title"] is True
+    create_chat.assert_awaited_once_with(title="İade başvurusu", user_id=TEST_USER)
+    assert response.title == "İade başvurusu"
     payload = response.model_dump(mode="json")
     assert "action" not in payload
     assert [action["type"] for action in payload["actions"]] == ["flowchart", "petition_draft"]
@@ -518,12 +527,17 @@ async def test_supabase_action_history_decoding():
         ],
     }
 
+    petition = {
+        "type": "petition_draft",
+        "petition_body": "**Sonuç ve Talep:** Bedel iadesini talep ediyorum.",
+    }
+
     class MockResp:
         status_code = 200
         text = ""
 
         def json(self):
-            return [{
+            row = {
                 "id": "22222222-2222-2222-2222-222222222222",
                 "chat_id": "11111111-1111-1111-1111-111111111111",
                 "role": "assistant",
@@ -531,7 +545,13 @@ async def test_supabase_action_history_decoding():
                 "content": json.dumps(action, ensure_ascii=False),
                 "created_at": "2026-12-01T10:00:00+00:00",
                 "sequence": 2,
-            }]
+            }
+            return [
+                row,
+                {**row, "id": "old-message", "sequence": 3, "type": "message",
+                 "content": f'Taslak hazır.\n\n{petition["petition_body"]}'},
+                {**row, "id": "old-action", "sequence": 4, "content": json.dumps(petition)},
+            ]
 
     class MockClient:
         def __init__(self, **kwargs):
@@ -557,6 +577,8 @@ async def test_supabase_action_history_decoding():
     item = ChatMessageItem(**messages[0])
     assert item.type == "action"
     assert item.content == action
+    assert messages[1]["content"] == "Taslak hazır."
+    assert messages[2]["content"] == petition
 
 
 async def test_director_dynamic_gemini_discovery():

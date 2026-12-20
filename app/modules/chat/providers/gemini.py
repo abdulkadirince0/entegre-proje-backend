@@ -7,7 +7,7 @@ from typing import Optional, Dict, Any
 from pydantic import ValidationError
 from app.modules.chat.schemas import VisualAnalysis
 
-from app.modules.chat.prompts import HAKKIM_VAR_SYSTEM_PROMPT
+from app.modules.chat.prompts import chat_system_prompt
 from app.modules.chat.providers.base import (
     ProviderResult,
     QuotaExceededError,
@@ -65,6 +65,8 @@ class GeminiProvider:
         image_bytes: Optional[bytes] = None,
         image_mime_type: Optional[str] = None,
         timeout_seconds: float = 20.0,
+        *,
+        generate_title: bool = False,
     ) -> ProviderResult:
         start_time = time.perf_counter()
         endpoint = f"{cls.BASE_URL}/{model}:generateContent"
@@ -106,7 +108,7 @@ class GeminiProvider:
         user_content_text = f"summary: {summary or ''}\nmessage: {message}"
         parts.append({"text": user_content_text})
 
-        system_prompt = HAKKIM_VAR_SYSTEM_PROMPT
+        system_prompt = chat_system_prompt(generate_title=generate_title)
         if image_bytes:
             system_prompt += (
                 "\nFor this image request, extend the response JSON with an 'analysis' object. "
@@ -187,6 +189,7 @@ class GeminiProvider:
             response_text=parsed["response"],
             summary_text=parsed["summary"],
             actions=parsed["actions"],
+            title=parsed["title"] if generate_title else None,
             provider="gemini",
             model=model,
             input_tokens=input_tokens,

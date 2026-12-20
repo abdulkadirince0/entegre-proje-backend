@@ -3,6 +3,7 @@ import json
 import uuid
 from typing import Optional
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.modules.chat.schemas import (
     ChatMessageRequest,
@@ -15,6 +16,9 @@ from app.modules.chat.schemas import (
     ChatDeleteResponse,
     AttachmentItem,
     CaseStrengthAction,
+    ChatAttachmentAnalysis,
+    ChatAttachmentItem,
+    ChatAttachmentsResponse,
 )
 from app.modules.chat.providers.director import director
 from app.modules.chat.providers.base import ChatProvidersUnavailable
@@ -37,6 +41,7 @@ class ChatService:
         """Kullanıcı mesajını alır, Supabase ile senkronize eder ve AI yanıtını üretir."""
         message = request.message.strip()
         chat_id = request.chat_id
+        new_chat = chat_id is None
         summary = request.summary or ""
         if not SupabaseService.is_configured():
             raise HTTPException(503, "Sohbet depolama servisi yapılandırılmamış.")
@@ -78,6 +83,7 @@ class ChatService:
             image_url=request.image_url,
             image_bytes=image_bytes,
             image_mime_type=image_mime_type,
+            generate_title=new_chat,
         )
         if metrics.status != "success" or not result.response_text.strip():
             raise ChatProvidersUnavailable(metrics.model_copy(update={
@@ -87,9 +93,9 @@ class ChatService:
         if image_bytes and not result.visual_analysis:
             raise RuntimeError("Görsel analiz kaydı oluşturulamadı.")
 
-        new_chat = chat_id is None
+        title = None
         if new_chat:
-            title = message[:50] + ("..." if len(message) > 50 else "")
+            title = result.title or (message[:50] + ("..." if len(message) > 50 else ""))
             chat_record = await SupabaseService.create_chat(title=title, user_id=user_id)
             if not chat_record or not chat_record.get("id"):
                 raise HTTPException(503, "Sohbet kaydı oluşturulamadı.")
@@ -171,6 +177,7 @@ class ChatService:
                 actions=hydrated_actions,
                 metrics=metrics,
                 chat_id=chat_id,
+                title=title,
                 attachments=attachments,
             )
         except Exception:
@@ -224,6 +231,22 @@ class ChatService:
         raw_messages = await SupabaseService.get_chat_messages(chat_id)
         items = [ChatMessageItem(**row) for row in raw_messages]
         return ChatMessagesResponse(success=True, chat_id=chat_id, count=len(items), messages=items)
+
+    @classmethod
+    async def list_chat_attachments(cls, chat_id: str, *, user_id: str) -> ChatAttachmentsResponse:
+        if not await SupabaseService.get_chat(chat_id, user_id=user_id):
+            raise HTTPException(404, "Sohbet bulunamadı.")
+        rows = await SupabaseService.get_chat_attachments(chat_id, strict=True)
+        items = []
+        for row in rows:
+            analysis = None
+            if row.get("analysis"):
+                try:
+                    analysis = ChatAttachmentAnalysis.model_validate(row["analysis"])
+                except ValidationError:
+                    logger.warning("Görsel analiz biçimi geçersiz. Ek kimliği %s", row.get("id"))
+            items.append(ChatAttachmentItem.model_validate({**row, "analysis": analysis}))
+        return ChatAttachmentsResponse(chat_id=chat_id, count=len(items), attachments=items)
 
     @classmethod
     async def delete_chat(cls, chat_id: str, *, user_id: str) -> Optional[ChatDeleteResponse]:

@@ -2,11 +2,13 @@ import json
 import logging
 import uuid
 import httpx
+from fastapi import HTTPException
 from urllib.parse import quote
 from typing import Optional, Dict, Any, List
 
 from app.core.config import settings
-from app.modules.chat.schemas import AIExecutionMetrics
+from app.modules.chat.providers.base import petition_intro
+from app.modules.chat.schemas import AIExecutionMetrics, attachment_name
 
 logger = logging.getLogger("supabase_service")
 
@@ -315,7 +317,7 @@ class SupabaseService:
         return None
 
     @classmethod
-    async def get_chat_attachments(cls, chat_id: str) -> List[Dict[str, Any]]:
+    async def get_chat_attachments(cls, chat_id: str, *, strict: bool = False) -> List[Dict[str, Any]]:
         if not cls.is_configured() or not cls.is_valid_uuid(chat_id):
             return []
         url = (
@@ -325,8 +327,7 @@ class SupabaseService:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(url, headers=cls._get_headers())
-            if res.status_code != 200:
-                return []
+            res.raise_for_status()
             items = res.json()
             for item in items:
                 analyses = item.pop("attachment_analyses", []) or []
@@ -338,6 +339,8 @@ class SupabaseService:
             return items
         except Exception as exc:
             logger.error(f"Supabase attachment listeleme hatası: {exc}")
+            if strict:
+                raise HTTPException(503, "Sohbet görselleri alınamadı.") from exc
             return []
 
     @classmethod
@@ -408,10 +411,9 @@ class SupabaseService:
                 signed_url = attachment.get("url")
                 if not signed_url:
                     continue
-                suffix = attachment_id.replace("-", "")[-8:]
                 references.append({
                     "attachment_id": attachment_id,
-                    "name": f"Görsel-{suffix}",
+                    "name": attachment_name(attachment_id),
                     "url": signed_url,
                 })
             finding["reference"] = references or None
@@ -516,16 +518,24 @@ class SupabaseService:
                     by_message: Dict[str, List[Dict[str, Any]]] = {}
                     for attachment in attachments:
                         by_message.setdefault(str(attachment["message_id"]), []).append(attachment)
+                    assistant_message = None
                     for message in messages:
                         if not message.get("type"):
                             message["type"] = "message"
                         if message["type"] == "action":
                             message["content"] = json.loads(message["content"])
+                            action = message["content"]
+                            if assistant_message and isinstance(action, dict) and action.get("type") == "petition_draft":
+                                body = action.get("petition_body")
+                                if isinstance(body, str) and isinstance(assistant_message["content"], str):
+                                    assistant_message["content"] = petition_intro(assistant_message["content"], body)
                             message["content"] = await cls.hydrate_action_references(
                                 chat_id,
                                 message["content"],
                                 attachments,
                             )
+                        else:
+                            assistant_message = message if message["role"] == "assistant" else None
                         message["attachments"] = by_message.get(str(message["id"]), [])
                     return messages
                 logger.warning(f"Supabase get_chat_messages hatası: {res.status_code} - {res.text}")
