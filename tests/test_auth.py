@@ -266,5 +266,37 @@ class AuthTests(unittest.TestCase):
         self.assertNotIn("Özel bağlam", listing.text)
 
 
+    def test_chat_summary_rollout_keeps_old_schema_usable(self):
+        import asyncio
+        from app.modules.chat.supabase_service import SupabaseService
+
+        row = {"id": CHAT_ID, "title": "Test", "created_at": "2026-12-24", "updated_at": "2026-12-24"}
+        columns = {"summary"}
+
+        def handle(request):
+            if request.url.path == "/auth/v1/user":
+                return httpx.Response(200, json={"id": USER})
+            data = json.loads(request.content) if request.content else {}
+            fields = set(data) | set(request.url.params.get("select", "").split(","))
+            if (fields & {"model_summary", "assistant_summary", "user_summary"}) - columns:
+                return httpx.Response(400, json={"code": "PGRST204"})
+            if request.method == "PATCH":
+                row.update(data)
+                return httpx.Response(204)
+            return httpx.Response(201 if request.method == "POST" else 200, json=[row])
+
+        self.mock_supabase(handle)
+        self.assertTrue(asyncio.run(SupabaseService.create_chat(user_id=USER)))
+        for extra in (set(), {"assistant_summary", "user_summary"}, {"model_summary"}):
+            columns.update(extra)
+            self.assertTrue(asyncio.run(SupabaseService.update_chat_summary(CHAT_ID, "Özel", "- Bilgi alındı.")))
+            chat = asyncio.run(SupabaseService.get_chat(CHAT_ID, user_id=USER))
+            self.assertEqual(chat["model_summary"], "Özel")
+            self.assertEqual(chat["user_summary"], "- Bilgi alındı.")
+            response = self.client.get(f"{CHAT}/chats", headers={"Authorization": "Bearer owner"})
+            self.assertEqual(response.json()["chats"][0]["user_summary"], "- Bilgi alındı.")
+            self.assertNotIn("Özel", response.text)
+
+
 if __name__ == "__main__":
     unittest.main()

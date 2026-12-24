@@ -14,6 +14,25 @@ from pydantic import ValidationError
 logger = logging.getLogger("supabase_service")
 
 
+def _missing_chat_column(response: httpx.Response) -> bool:
+    return response.status_code == 400 and response.json().get("code") in ("PGRST204", "42703")
+
+
+def _read_chat_memory(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Geçiş tamamlanana kadar önceki şemadaki özel bağlamı da okuyabil."""
+    if "model_summary" in row:
+        return row
+    legacy = row.get("summary") or ""
+    if isinstance(legacy, str) and legacy.startswith('{"chat_memory_v1":'):
+        try:
+            memory = json.loads(legacy)["chat_memory_v1"]
+            if isinstance(memory.get("assistant_summary"), str) and isinstance(memory.get("user_summary"), str):
+                return {**row, "model_summary": memory["assistant_summary"], "user_summary": memory["user_summary"]}
+        except (ValueError, AttributeError, KeyError):
+            pass
+    return {**row, "model_summary": row.get("assistant_summary") or legacy}
+
+
 class SupabaseService:
     """Supabase PostgREST REST API istemcisi.
     
@@ -71,7 +90,7 @@ class SupabaseService:
                 if res.status_code == 200:
                     records = res.json()
                     if records and len(records) > 0:
-                        return records[0]
+                        return _read_chat_memory(records[0])
                 else:
                     logger.warning(f"Supabase get_chat hatası: {res.status_code} - {res.text}")
         except Exception as e:
@@ -95,6 +114,10 @@ class SupabaseService:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.post(url, json=payload, headers=cls._get_headers())
+                if _missing_chat_column(res):
+                    res = await client.post(
+                        url, json={"title": payload["title"], "user_id": user_id}, headers=cls._get_headers(),
+                    )
                 if res.status_code in (200, 201):
                     records = res.json()
                     if records and len(records) > 0:
@@ -119,6 +142,14 @@ class SupabaseService:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.patch(url, json=payload, headers=cls._get_headers())
+                if _missing_chat_column(res):
+                    legacy = {"assistant_summary": model_summary, "user_summary": user_summary}
+                    res = await client.patch(url, json=legacy, headers=cls._get_headers())
+                    if _missing_chat_column(res):
+                        res = await client.patch(
+                            url, json={"summary": json.dumps({"chat_memory_v1": legacy}, ensure_ascii=False)},
+                            headers=cls._get_headers(),
+                        )
                 if res.status_code in (200, 204):
                     return True
                 else:
@@ -480,6 +511,11 @@ class SupabaseService:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(url, headers=cls._get_headers())
+                if _missing_chat_column(res):
+                    legacy_url = url.replace("title,user_summary,created_at", "title,summary,created_at")
+                    res = await client.get(legacy_url, headers=cls._get_headers())
+                    if res.status_code == 200:
+                        return [_read_chat_memory(item) for item in res.json()]
                 if res.status_code == 200:
                     return res.json()
                 logger.warning(f"Supabase list_chats hatası: {res.status_code} - {res.text}")
