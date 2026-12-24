@@ -7,10 +7,24 @@ from urllib.parse import quote
 from typing import Optional, Dict, Any, List
 
 from app.core.config import settings
-from app.modules.chat.providers.base import petition_intro
-from app.modules.chat.schemas import AIExecutionMetrics, attachment_name
+from app.modules.chat.providers.base import image_reference_formatter, petition_intro
+from app.modules.chat.schemas import AIExecutionMetrics, PetitionDraftAction, attachment_name
+from pydantic import ValidationError
 
 logger = logging.getLogger("supabase_service")
+
+
+def _read_chat_summaries(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Şema geçişi sırasında eski sütunda tutulan çift özeti de oku."""
+    legacy = row.get("summary")
+    if row.get("assistant_summary") is None and isinstance(legacy, str) and legacy.startswith('{"chat_memory_v1":'):
+        try:
+            memory = json.loads(legacy)["chat_memory_v1"]
+            if isinstance(memory.get("assistant_summary"), str) and isinstance(memory.get("user_summary"), str):
+                row.update(assistant_summary=memory["assistant_summary"], user_summary=memory["user_summary"])
+        except (ValueError, AttributeError, KeyError):
+            pass
+    return row
 
 
 class SupabaseService:
@@ -70,7 +84,7 @@ class SupabaseService:
                 if res.status_code == 200:
                     records = res.json()
                     if records and len(records) > 0:
-                        return records[0]
+                        return _read_chat_summaries(records[0])
                 else:
                     logger.warning(f"Supabase get_chat hatası: {res.status_code} - {res.text}")
         except Exception as e:
@@ -104,7 +118,7 @@ class SupabaseService:
         return None
 
     @classmethod
-    async def update_chat_summary(cls, chat_id: str, summary: str) -> bool:
+    async def update_chat_summary(cls, chat_id: str, summary: str, user_summary: str) -> bool:
         """Sohbetin summary (hafıza) alanını ve updated_at zamanını günceller."""
         if not cls.is_configured() or not chat_id:
             return False
@@ -112,10 +126,20 @@ class SupabaseService:
         url = f"{cls._clean_base_url()}/chats?id=eq.{chat_id}"
         payload = {
             "summary": summary,
+            "assistant_summary": summary,
+            "user_summary": user_summary,
         }
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.patch(url, json=payload, headers=cls._get_headers())
+                # PostgREST şema önbelleği güncellenene kadar iki özeti birlikte koru.
+                if res.status_code == 400 and res.json().get("code") in ("PGRST204", "42703"):
+                    memory = {"assistant_summary": summary, "user_summary": user_summary}
+                    res = await client.patch(
+                        url,
+                        json={"summary": json.dumps({"chat_memory_v1": memory}, ensure_ascii=False)},
+                        headers=cls._get_headers(),
+                    )
                 if res.status_code in (200, 204):
                     return True
                 else:
@@ -363,6 +387,7 @@ class SupabaseService:
                 analysis = analyses[0] if isinstance(analyses, list) and analyses else None
                 context.append({
                     "attachment_id": str(item["id"]),
+                    "name": attachment_name(str(item["id"])),
                     "created_at": item.get("created_at"),
                     "analysis": analysis.get("result") if isinstance(analysis, dict) else None,
                 })
@@ -477,7 +502,7 @@ class SupabaseService:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(url, headers=cls._get_headers())
                 if res.status_code == 200:
-                    return res.json()
+                    return [_read_chat_summaries(row) for row in res.json()]
                 logger.warning(f"Supabase list_chats hatası: {res.status_code} - {res.text}")
         except Exception as e:
             logger.error(f"Supabase list_chats bağlantı hatası: {str(e)}")
@@ -515,6 +540,9 @@ class SupabaseService:
                 if res.status_code == 200:
                     messages = res.json()
                     attachments = await cls.get_chat_attachments(chat_id)
+                    format_references = image_reference_formatter([
+                        {"attachment_id": item["id"]} for item in attachments
+                    ])
                     by_message: Dict[str, List[Dict[str, Any]]] = {}
                     for attachment in attachments:
                         by_message.setdefault(str(attachment["message_id"]), []).append(attachment)
@@ -525,6 +553,12 @@ class SupabaseService:
                         if message["type"] == "action":
                             message["content"] = json.loads(message["content"])
                             action = message["content"]
+                            if isinstance(action, dict) and action.get("type") == "petition_draft":
+                                try:
+                                    message["content"] = PetitionDraftAction.model_validate(action).model_dump()
+                                except ValidationError:
+                                    # Eksik tarihî aksiyonu geçmişten silmeden göster.
+                                    pass
                             if assistant_message and isinstance(action, dict) and action.get("type") == "petition_draft":
                                 body = action.get("petition_body")
                                 if isinstance(body, str) and isinstance(assistant_message["content"], str):
@@ -534,8 +568,11 @@ class SupabaseService:
                                 message["content"],
                                 attachments,
                             )
+                            message["content"] = format_references(message["content"])
                         else:
                             assistant_message = message if message["role"] == "assistant" else None
+                            if assistant_message:
+                                message["content"] = format_references(message["content"])
                         message["attachments"] = by_message.get(str(message["id"]), [])
                     return messages
                 logger.warning(f"Supabase get_chat_messages hatası: {res.status_code} - {res.text}")

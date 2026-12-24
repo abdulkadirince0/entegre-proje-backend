@@ -80,6 +80,7 @@ class AIDirector:
         image_mime_type: Optional[str] = None,
         *,
         generate_title: bool = False,
+        user_summary: str = "",
     ) -> Tuple[ProviderResult, AIExecutionMetrics]:
         """Tüm sağlayıcılar ve anahtarlar arasında akıllı rotasyon yaparak yanıt üretir."""
         total_start = time.perf_counter()
@@ -120,6 +121,7 @@ class AIDirector:
                                 api_key=api_key,
                                 model=model_name,
                                 generate_title=generate_title,
+                                user_summary=user_summary,
                                 message=message,
                                 summary=summary,
                                 image_base64=image_base64,
@@ -132,6 +134,7 @@ class AIDirector:
                                 api_key=api_key,
                                 model=model_name,
                                 generate_title=generate_title,
+                                user_summary=user_summary,
                                 message=message,
                                 summary=summary,
                                 image_base64=image_base64,
@@ -142,6 +145,7 @@ class AIDirector:
                                 api_key=api_key,
                                 model=model_name,
                                 generate_title=generate_title,
+                                user_summary=user_summary,
                                 message=message,
                                 summary=summary,
                                 image_base64=image_base64,
@@ -218,6 +222,7 @@ class AIDirector:
                                 api_key=api_key,
                                 model=d_model,
                                 generate_title=generate_title,
+                                user_summary=user_summary,
                                 message=message,
                                 summary=summary,
                                 image_base64=image_base64,
@@ -263,6 +268,7 @@ class AIDirector:
             res = ProviderResult(
                 response_text=mock_res,
                 summary_text=mock_summary,
+                user_summary=user_summary or "- Danışma başlatıldı.",
                 provider="demo_mode",
                 model="tuketici-kanunu-v1",
                 input_tokens=len(message) // 4,
@@ -303,17 +309,10 @@ class AIDirector:
         msg_l = message.lower()
         if "iade" in msg_l or "bozuk" in msg_l or "ayıp" in msg_l:
             resp = (
-                "6502 sayılı Tüketicinin Korunması Hakkında Kanun'un 11. maddesi uyarınca, "
-                "ayıplı mal tesliminde tüketicinin 4 seçimlik hakkı bulunmaktadır:\n"
-                "1. Bedel iadesini de içeren sözleşmeden dönme,\n"
-                "2. Ayıp oranında satış bedelinden indirim isteme,\n"
-                "3. Aşırı bir masraf gerektirmediği takdirde ücretsiz onarım isteme,\n"
-                "4. İmkân varsa malın ayıpsız misli ile değiştirilmesini isteme.\n\n"
-                "Satıcı bu haklardan tüketicinin tercih ettiğini yerine getirmekle yükümlüdür. "
-                "Satıcınız talebinizi reddederse faturanızla birlikte ikamet ettiğiniz yerdeki "
-                "Tüketici Hakem Heyetine e-Devlet (TÜBİS) üzerinden ücretsiz başvurabilirsiniz."
+                "Hangi ürün veya hizmetle ilgili sorun yaşadınız? Satın alma tarihini, "
+                "sorunu ve beklentinizi anlatabilir misiniz? Varsa fiş veya görsel de ekleyebilirsiniz."
             )
-            new_summary = "Kullanıcı ayıplı ürün iadesi ve 6502 sayılı kanun m.11 kapsamındaki seçimlik hakları hakkında bilgilendirildi."
+            new_summary = "Ürün, işlem tarihi, sorun, talep ve mevcut kanıtlar soruldu."
         else:
             resp = (
                 "Merhaba, ben 'Hakkım Var' tüketici hakları asistanınız. Yaşadığınız alışveriş, "

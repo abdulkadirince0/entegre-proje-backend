@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS public.chats (
     user_id UUID,                                    -- Kullanıcı ID (auth.users id'si veya serbest uuid)
     title TEXT NOT NULL DEFAULT 'Yeni Danışma',      -- Sohbet başlığı
     summary TEXT DEFAULT '',                         -- Güncel sohbet özeti (AI hafızası)
+    assistant_summary TEXT,                          -- Modelin ayrıntılı sohbet hafızası
+    user_summary TEXT NOT NULL DEFAULT '',           -- Kullanıcıya gösterilen zaman çizelgesi
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,   -- Oluşturulma tarihi
     updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL    -- Son güncelleme tarihi
 );

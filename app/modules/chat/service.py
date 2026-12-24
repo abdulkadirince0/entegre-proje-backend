@@ -15,13 +15,13 @@ from app.modules.chat.schemas import (
     ChatMessagesResponse,
     ChatDeleteResponse,
     AttachmentItem,
-    CaseStrengthAction,
     ChatAttachmentAnalysis,
     ChatAttachmentItem,
     ChatAttachmentsResponse,
+    attachment_name,
 )
 from app.modules.chat.providers.director import director
-from app.modules.chat.providers.base import ChatProvidersUnavailable
+from app.modules.chat.providers.base import ChatProvidersUnavailable, DRAFT_OFFERS, draft_requested, image_reference_formatter
 from app.modules.chat.supabase_service import SupabaseService
 
 logger = logging.getLogger("chat_service")
@@ -43,6 +43,8 @@ class ChatService:
         chat_id = request.chat_id
         new_chat = chat_id is None
         summary = request.summary or ""
+        user_summary = ""
+        image_context = []
         if not SupabaseService.is_configured():
             raise HTTPException(503, "Sohbet depolama servisi yapılandırılmamış.")
 
@@ -50,30 +52,25 @@ class ChatService:
             chat_record = await SupabaseService.get_chat(chat_id, user_id=user_id)
             if not chat_record:
                 raise HTTPException(404, "Sohbet bulunamadı.")
-            summary = chat_record.get("summary") or ""
+            summary = chat_record.get("assistant_summary")
+            if summary is None:
+                summary = chat_record.get("summary") or ""
+            user_summary = chat_record.get("user_summary") or ""
 
         message_id = str(uuid.uuid4())
         attachment_id = str(uuid.uuid4()) if image_bytes else None
         model_summary = summary
         if SupabaseService.is_valid_uuid(chat_id):
             image_context = await SupabaseService.get_chat_image_context(chat_id)
-            if image_bytes and attachment_id:
-                image_context.append({
-                    "attachment_id": attachment_id,
-                    "created_at": None,
-                    "analysis": None,
-                    "source": "current_upload",
-                })
-            if image_context:
-                context = json.dumps(image_context, ensure_ascii=False)
-                model_summary = f"{summary}\nGörsel kanıt bağlamı:\n{context}"
-        elif image_bytes and attachment_id:
-            image_context = [{
+        if attachment_id:
+            image_context.append({
                 "attachment_id": attachment_id,
+                "name": attachment_name(attachment_id),
                 "created_at": None,
                 "analysis": None,
                 "source": "current_upload",
-            }]
+            })
+        if image_context:
             context = json.dumps(image_context, ensure_ascii=False)
             model_summary = f"{summary}\nGörsel kanıt bağlamı:\n{context}"
         result, metrics = await director.execute_chat(
@@ -84,7 +81,13 @@ class ChatService:
             image_bytes=image_bytes,
             image_mime_type=image_mime_type,
             generate_title=new_chat,
+            user_summary=user_summary,
         )
+        format_references = image_reference_formatter(image_context)
+        result.response_text = format_references(result.response_text)
+        result.user_summary = format_references(result.user_summary)
+        if result.summary_text == model_summary:
+            result.summary_text = summary
         if metrics.status != "success" or not result.response_text.strip():
             raise ChatProvidersUnavailable(metrics.model_copy(update={
                 "status": "failed",
@@ -92,6 +95,21 @@ class ChatService:
             }))
         if image_bytes and not result.visual_analysis:
             raise RuntimeError("Görsel analiz kaydı oluşturulamadı.")
+
+        for action in result.actions:
+            if action.type in DRAFT_OFFERS and not draft_requested(message, action.type, summary if chat_id else ""):
+                result.actions = [item for item in result.actions if item.type != action.type]
+                result.response_text = DRAFT_OFFERS[action.type]
+                result.user_summary = user_summary
+                result.summary_text = summary
+                break
+        offer_lines = {f"Bekleyen soru: {offer}" for offer in DRAFT_OFFERS.values()}
+        result.summary_text = "\n".join(line for line in result.summary_text.splitlines() if line not in offer_lines)
+        for question in DRAFT_OFFERS.values():
+            if result.response_text.endswith(question):
+                result.summary_text = f"{result.summary_text}\nBekleyen soru: {question}".strip()
+                if question not in result.user_summary:
+                    result.user_summary = f"{result.user_summary}\n- {question}".strip()
 
         title = None
         if new_chat:
@@ -109,7 +127,7 @@ class ChatService:
             messages.append({
                 "id": str(uuid.uuid4()),
                 "role": "assistant",
-                "content": json.dumps(action.model_dump(mode="json"), ensure_ascii=False),
+                "content": json.dumps(format_references(action.model_dump(mode="json")), ensure_ascii=False),
                 "type": "action",
             })
 
@@ -161,19 +179,20 @@ class ChatService:
 
             hydrated_actions = []
             for action in result.actions:
-                action_data = action.model_dump(mode="json")
+                action_data = format_references(action.model_dump(mode="json"))
                 if action.type == "case_strength":
                     action_data = await SupabaseService.hydrate_action_references(
                         chat_id,
                         action_data,
                     )
-                    action = CaseStrengthAction.model_validate(action_data)
+                action = type(action).model_validate(action_data)
                 hydrated_actions.append(action)
 
             response = ChatMessageResponse(
                 success=True,
                 response=result.response_text,
-                summary=result.summary_text,
+                summary=result.user_summary,
+                user_summary=result.user_summary,
                 actions=hydrated_actions,
                 metrics=metrics,
                 chat_id=chat_id,
@@ -189,7 +208,9 @@ class ChatService:
                 await SupabaseService.delete_chat_image(storage_path)
             raise
 
-        await SupabaseService.update_chat_summary(chat_id=chat_id, summary=result.summary_text)
+        await SupabaseService.update_chat_summary(
+            chat_id=chat_id, summary=result.summary_text, user_summary=result.user_summary,
+        )
         await SupabaseService.log_ai_request(chat_id=chat_id, metrics=metrics)
         return response
 
@@ -219,7 +240,10 @@ class ChatService:
     ) -> ChatListResponse:
         """Yalnızca doğrulanmış kullanıcının sohbetlerini listeler."""
         raw_chats = await SupabaseService.list_chats(user_id=user_id, limit=limit, offset=offset)
-        items = [ChatItem(**row) for row in raw_chats]
+        items = [
+            ChatItem(**{**row, "summary": row.get("user_summary") or "", "user_summary": row.get("user_summary") or ""})
+            for row in raw_chats
+        ]
         return ChatListResponse(success=True, count=len(items), chats=items)
 
     @classmethod

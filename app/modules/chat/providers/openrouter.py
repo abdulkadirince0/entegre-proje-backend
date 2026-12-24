@@ -26,6 +26,7 @@ class OpenRouterProvider:
         timeout_seconds: float = 25.0,
         *,
         generate_title: bool = False,
+        user_summary: str = "",
     ) -> ProviderResult:
         start_time = time.perf_counter()
         headers = {
@@ -35,7 +36,7 @@ class OpenRouterProvider:
             "X-Title": "Hakkim Var Tuketici Asistani",
         }
 
-        user_content = f"summary: {summary or ''}\nmessage: {message}"
+        user_content = f"assistant_summary: {summary}\nuser_summary: {user_summary}\nmessage: {message}"
         if image_url:
             user_content = f"[Ekli Görsel URL: {image_url}]\n" + user_content
         elif image_base64:
@@ -83,10 +84,13 @@ class OpenRouterProvider:
         output_tokens = usage.get("completion_tokens")
         total_tokens = usage.get("total_tokens")
 
-        parsed = extract_and_parse_json(raw_text, default_summary=summary)
+        parsed = extract_and_parse_json(
+            raw_text, default_summary=summary, default_user_summary=user_summary, enforce_case_rules=True,
+        )
         return ProviderResult(
             response_text=parsed["response"],
             summary_text=parsed["summary"],
+            user_summary=parsed["user_summary"],
             actions=parsed["actions"],
             title=parsed["title"] if generate_title else None,
             provider="openrouter",

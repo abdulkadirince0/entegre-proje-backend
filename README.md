@@ -184,7 +184,7 @@ Standart yanıt ürün adı, marka, gramaj, kategori, fotoğraflar, içindekiler
 Bu modül, kullanıcıların yaşadığı ayıplı mal, cayma hakkı, garanti, iade ve tüketici uyuşmazlıklarında rehberlik eden yapay zeka asistanıdır.
 
 ### 🧠 Mimari Özellikleri:
-1. **Hafıza (Summary) Mekanizması:** Sohbet geçmişini şişirmemek ve bağlamı korumak için asistan her mesajda en fazla 100 tokenlık damıtılmış bir `summary` (özet) üretir. Frontend bir sonraki istekte bu özeti geri gönderir.
+1. **Sohbet hafızası:** `assistant_summary` sunucuda ayrıntılı bağlamı, `user_summary` kullanıcıya gösterilecek Markdown zaman çizelgesini tutar. Eski istemciler için yanıttaki `summary` kullanıcı özetini taşır. Devam eden sohbetlerde `chat_id` yeterlidir.
 2. **Çoklu Sağlayıcı Öncelik Havuzu (Multi-Provider Priority):**
    * **1. Öncelik:** Google Gemini (`gemini-2.0-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`)
    * **2. Öncelik:** Groq (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`)
@@ -288,7 +288,7 @@ Kayıtlı Gemini, Groq ve OpenRouter anahtarlarının havuz durumunu listeler.
 
 ## 🗄️ Supabase Veritabanı Kurulumu
 Projedeki `supabase_schema.sql` dosyasını Supabase SQL Editöründe çalıştırarak şu tabloları oluşturabilirsiniz:
-* **`chats`**: Sohbet başlığı, kullanıcı ID'si ve `summary` (hafıza) sütunu.
+* **`chats`**: Mevcut veritabanında `supabase_chat_summaries.sql` dosyasını uygulayın. Eski sohbetlerde ilk başarılı güncellemeye kadar önceki `summary` alanı model hafızası olarak kullanılır. Yeni sütunlar henüz görünmüyorsa iki özet geçici olarak `summary` içinde birlikte tutulur. Sütunlara erişim sağlandıktan sonraki başarılı sohbet turunda ayrı alanlara yazılır.
 * **`messages`**: `chat_id`, `role` (user/assistant), `content`, `sequence`.
 * **`ai_request_logs`**: AI sağlayıcısı, model, harcanan tokenlar, istek süresi ve kota hata logları.
 * **`attachments`**: Mesaj ve sohbetle ilişkili görsel metadata bilgileri ile kalıcı `storage_path`.

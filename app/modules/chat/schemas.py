@@ -1,6 +1,7 @@
+import re
 from typing import Annotated, Optional, List, Dict, Any, Literal, Union
 from fastapi import UploadFile
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 
@@ -130,11 +131,41 @@ class PetitionDraftAction(BaseModel):
     authority_title: str = Field(..., min_length=1, description="Başvurunun muhatabı")
     subject: str = Field(..., min_length=1, description="Başvuru konusu")
     petition_body: str = Field(..., min_length=1, description="Markdown dilekçe metni")
-    placeholders: List[Union[str, "PetitionPlaceholder"]] = Field(
+    placeholders: List["PetitionPlaceholder"] = Field(
         default_factory=list,
-        description="Eski metin veya yeni standardized nesne placeholderları",
+        description="Dilekçede kullanılan standart anahtar ve etiketler",
     )
     portal_url: Optional[str] = Field(None, description="Doğrulanmış resmî başvuru bağlantısı")
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_placeholders(cls, value):
+        if not isinstance(value, dict) or not isinstance(value.get("petition_body"), str):
+            return value
+        aliases = {label.lower().replace("i̇", "i"): key for key, label in PETITION_LABELS.items()}
+        aliases.update({
+            "t.c. kimlik no": "identity_number", "tc kimlik no": "identity_number",
+            "telefon": "phone_number", "e-posta adresi": "email",
+        })
+
+        def normalize(match):
+            original = match.group(1).strip().lower().replace("i̇", "i")
+            if original in {"ad soyad", "ad_soyad", "full_name"}:
+                return "[name] [surname]"
+            key = aliases.get(original, original)
+            if key in PETITION_LABELS:
+                return f"[{key}]"
+            raise ValueError("Standart dışı dilekçe alanı.")
+
+        body = re.sub(r"\{\{?([^{}\n]+)\}\}?", r"[\1]", value["petition_body"])
+        body = re.sub(r"\[\[([^\[\]\n]+)\]\]", r"[\1]", body)
+        body = re.sub(r"\[([^\[\]\n]+)\](?!\()", normalize, body)
+        keys = dict.fromkeys(re.findall(r"\[([a-z_]+)\](?!\()", body))
+        return {
+            **value,
+            "petition_body": body,
+            "placeholders": [{"key": key, "label": PETITION_LABELS[key]} for key in keys if key in PETITION_LABELS],
+        }
 
     @field_validator("portal_url", mode="before")
     @classmethod
@@ -164,6 +195,13 @@ class PetitionPlaceholder(BaseModel):
         "signature",
     ]
     label: str = Field(..., min_length=1)
+
+
+PETITION_LABELS = {
+    "name": "Ad", "surname": "Soyad", "identity_number": "T.C. Kimlik Numarası",
+    "phone_number": "Telefon Numarası", "address": "Adres", "email": "E-posta",
+    "date": "Tarih", "signature": "İmza",
+}
 
 
 class EvidenceReference(BaseModel):
@@ -210,7 +248,8 @@ class ChatMessageResponse(BaseModel):
     """Hakkım Var asistanının kullanıcıya yanıtı ve güncellenmiş hafıza."""
     success: bool = Field(True, description="İşlem başarılı mı?")
     response: str = Field(..., description="Kullanıcıya gösterilecek asistan yanıtı")
-    summary: str = Field(..., description="Güncellenmiş sohbet özeti (backend tarafından Supabase'de saklanır)")
+    summary: str = Field(..., description="Kullanıcı özetinin önceki istemciler için kullanılan alanı")
+    user_summary: str = Field("", description="Kullanıcıya gösterilecek Markdown zaman çizelgesi")
     actions: ChatActions = Field(
         description="Gösterim sırasına göre en fazla iki aksiyon. Aksiyon gerekmiyorsa boş liste.",
     )
@@ -313,6 +352,7 @@ class ChatItem(BaseModel):
     user_id: Optional[str] = None
     title: str
     summary: Optional[str] = ""
+    user_summary: str = Field("", description="Kullanıcıya gösterilecek Markdown zaman çizelgesi")
     created_at: str
     updated_at: str
 

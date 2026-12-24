@@ -21,6 +21,8 @@ from app.modules.chat.router import (
     delete_chat,
 )
 from app.modules.chat.providers.base import (
+    DRAFT_OFFERS,
+    draft_requested,
     ChatProvidersUnavailable,
     extract_and_parse_json,
     QuotaExceededError,
@@ -41,6 +43,16 @@ def test_system_prompt():
     assert 'Omit the top-level "title"' in chat_system_prompt(generate_title=False)
     assert 'zero, one, or two entries' in HAKKIM_VAR_SYSTEM_PROMPT
     assert "100–400 tokens" in HAKKIM_VAR_SYSTEM_PROMPT
+    assert "assistant_summary" in HAKKIM_VAR_SYSTEM_PROMPT
+    assert "user_summary" in HAKKIM_VAR_SYSTEM_PROMPT
+    assert not draft_requested("Telefonum bozuldu, ne yapmalıyım?", "petition_draft", "")
+    assert not draft_requested("Dilekçe nasıl yazılır?", "petition_draft", "")
+    assert draft_requested("E-posta taslağı yaz.", "contact_form", "")
+    pending = "Bekleyen soru: " + DRAFT_OFFERS["petition_draft"]
+    assert draft_requested("Evet, hazırla.", "petition_draft", pending)
+    assert not draft_requested("Evet", "contact_form", pending)
+    assert not draft_requested("Hayır, dilekçe istemiyorum.", "petition_draft", pending)
+    assert extract_and_parse_json("Düz yanıt", "Özet\nGörsel kanıt bağlamı:\n[]")["assistant_summary"] == "Özet"
     print("✓ test_system_prompt başarılı.")
 
 
@@ -109,11 +121,14 @@ def test_json_extractor():
         },
     }
     parsed = extract_and_parse_json(json.dumps(petition))
-    assert parsed["actions"][0] == petition["action"]
+    normalized_draft = parsed["actions"][0]
+    assert normalized_draft["petition_body"] == "**Başvuran:** [name] [surname]\n**Talep:** Bedel iadesi."
+    assert normalized_draft["placeholders"] == [{"key": "name", "label": "Ad"}, {"key": "surname", "label": "Soyad"}]
     body = petition["action"]["petition_body"]
     assert parsed["response"] == petition["response"]
     with_body = {**petition, "response": f'{petition["response"]}\n\n{body}'}
     assert extract_and_parse_json(json.dumps(with_body))["response"] == petition["response"]
+    assert extract_and_parse_json(json.dumps({**petition, "response": "Taslak hazır.\n" + body}))["response"] == "Taslak hazır."
     assert extract_and_parse_json(json.dumps({**petition, "response": body}))["response"] == "Dilekçe taslağınız hazır."
     assert extract_and_parse_json('{"title":"  Telefon   iadesi  "} ')["title"] == "Telefon iadesi"
     petition["action"]["portal_url"] = "https://www.turkiye.gov.tr.example.com/"
@@ -132,6 +147,33 @@ def test_json_extractor():
     form = json.loads(raw6)["action"]
     flowchart = parsed["actions"][0]
     draft = {**petition["action"], "petition_body": body}
+    legacy = {**draft, "petition_body": "{{name}} [[surname]] [T.C. KİMLİK NO] [name]"}
+    normalized = extract_and_parse_json(json.dumps({"action": legacy}))["actions"][0]
+    assert normalized["petition_body"] == "[name] [surname] [identity_number] [name]"
+    assert [item["key"] for item in normalized["placeholders"]] == ["name", "surname", "identity_number"]
+    unknown = {**draft, "petition_body": "[unknown_field]"}
+    assert extract_and_parse_json(json.dumps({"action": unknown}))["actions"] == []
+    raw_image_id = "fa44d457-1b5f-4c23-921a-3b31c0d4d6c7"
+    from app.modules.chat.providers.base import image_reference_formatter
+    format_references = image_reference_formatter([{"attachment_id": raw_image_id}])
+    assert format_references({"description": raw_image_id, "reference": raw_image_id}) == {
+        "description": "Görsel - c0d4d6c7", "reference": raw_image_id,
+    }
+    for ready, consent, allowed in (
+        (False, "petition_draft", False), (True, None, False), (True, "contact_form", False),
+        (True, "petition_draft", True),
+    ):
+        payload = {
+            "response": "Taslak", "case_ready": ready, "draft_consent": consent, "actions": [draft],
+            "assistant_summary": "Ayrıntılı hafıza", "user_summary": "- Ürün bilgileri alındı.",
+        }
+        output = extract_and_parse_json(json.dumps(payload), enforce_case_rules=True)
+        assert bool(output["actions"]) == allowed
+        if allowed:
+            assert output["assistant_summary"] == "Ayrıntılı hafıza"
+            assert output["user_summary"] == "- Ürün bilgileri alındı."
+        else:
+            assert output["response"].endswith("?")
     company = contact["action"]
     case_strength = {
         "type": "case_strength",
@@ -297,14 +339,17 @@ async def test_supabase_automatic_sync():
 
     async def mock_get_chat(chat_id, *, user_id):
         assert user_id == TEST_USER
-        return {"id": chat_id, "summary": "Supabase hafızasındaki eski özet"}
+        return {
+            "id": chat_id, "summary": "Eski özet", "assistant_summary": "Ayrıntılı hafıza",
+            "user_summary": "- Ürün bilgileri istendi.",
+        }
 
     async def mock_save_messages(chat_id, messages):
         saved_messages.extend(messages)
         return True
 
-    async def mock_update_summary(chat_id, summary):
-        updated_summaries[chat_id] = summary
+    async def mock_update_summary(chat_id, summary, user_summary):
+        updated_summaries[chat_id] = (summary, user_summary)
         return True
 
     async def mock_log_ai(chat_id, metrics):
@@ -316,7 +361,13 @@ async def test_supabase_automatic_sync():
          patch.object(SupabaseService, "get_chat_image_context", new=AsyncMock(return_value=[])), \
          patch.object(SupabaseService, "save_messages", side_effect=mock_save_messages), \
          patch.object(SupabaseService, "update_chat_summary", side_effect=mock_update_summary), \
-         patch.object(SupabaseService, "log_ai_request", side_effect=mock_log_ai):
+         patch.object(SupabaseService, "log_ai_request", side_effect=mock_log_ai), \
+         patch("app.modules.chat.service.director.execute_chat", new=AsyncMock()) as execute:
+        execute.return_value = (
+            ProviderResult(response_text="Yanıt", summary_text="Özel bağlam", provider="gemini", model="test",
+                           user_summary="- Kargo hasarı bildirildi."),
+            AIExecutionMetrics(provider="gemini", model="test", status="success", latency_ms=1),
+        )
 
         req = ChatMessageRequest(
             message="Kargom hasarlı geldi",
@@ -335,7 +386,12 @@ async def test_supabase_automatic_sync():
         assert saved_messages[1]["role"] == "assistant"
         assert saved_messages[1]["type"] == "message"
         # 2. Güncellenmiş summary Supabase'e yazıldı mı?
-        assert "chat-uuid-123" in updated_summaries
+        assert updated_summaries["chat-uuid-123"] == ("Özel bağlam", "- Kargo hasarı bildirildi.")
+        assert execute.await_args.kwargs["summary"] == "Ayrıntılı hafıza"
+        assert execute.await_args.kwargs["user_summary"] == "- Ürün bilgileri istendi."
+        assert execute.await_args.kwargs["generate_title"] is False
+        assert res.summary == res.user_summary == "- Kargo hasarı bildirildi."
+        assert "Özel bağlam" not in res.model_dump_json()
         # 3. AI istek telemetrisi loglandı mı?
         assert len(logged_metrics) == 1
         assert logged_metrics[0]["chat_id"] == "chat-uuid-123"
@@ -436,7 +492,7 @@ async def test_multiple_actions_persistence():
          patch("app.modules.chat.service.director.execute_chat", new=AsyncMock(return_value=(result, metrics))) as execute:
         result.title = "İade başvurusu"
         response = await ChatService.handle_message(
-            ChatMessageRequest(message="Başvuru nasıl yapılır ve dilekçe metni nasıl olmalı?"),
+            ChatMessageRequest(message="Başvuru nasıl yapılır ve dilekçe metnini yazar mısın?"),
             user_id=TEST_USER,
         )
 

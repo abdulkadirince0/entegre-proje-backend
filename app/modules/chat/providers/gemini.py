@@ -67,6 +67,7 @@ class GeminiProvider:
         timeout_seconds: float = 20.0,
         *,
         generate_title: bool = False,
+        user_summary: str = "",
     ) -> ProviderResult:
         start_time = time.perf_counter()
         endpoint = f"{cls.BASE_URL}/{model}:generateContent"
@@ -105,7 +106,7 @@ class GeminiProvider:
                 "text": f"[Ekli Görsel URL]: {image_url}"
             })
 
-        user_content_text = f"summary: {summary or ''}\nmessage: {message}"
+        user_content_text = f"assistant_summary: {summary}\nuser_summary: {user_summary}\nmessage: {message}"
         parts.append({"text": user_content_text})
 
         system_prompt = chat_system_prompt(generate_title=generate_title)
@@ -170,7 +171,9 @@ class GeminiProvider:
         output_tokens = usage.get("candidatesTokenCount")
         total_tokens = usage.get("totalTokenCount")
 
-        parsed = extract_and_parse_json(raw_text, default_summary=summary)
+        parsed = extract_and_parse_json(
+            raw_text, default_summary=summary, default_user_summary=user_summary, enforce_case_rules=True,
+        )
         visual_analysis = None
         if image_bytes:
             try:
@@ -188,6 +191,7 @@ class GeminiProvider:
         return ProviderResult(
             response_text=parsed["response"],
             summary_text=parsed["summary"],
+            user_summary=parsed["user_summary"],
             actions=parsed["actions"],
             title=parsed["title"] if generate_title else None,
             provider="gemini",

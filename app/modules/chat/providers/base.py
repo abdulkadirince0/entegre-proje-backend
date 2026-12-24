@@ -4,10 +4,63 @@ from typing import Optional, Dict, Any
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from app.modules.chat.schemas import (
     AIExecutionMetrics, ChatAction, ChatActions, InputAction, MAX_CHAT_ACTIONS,
-    PetitionDraftAction, VisualAnalysis,
+    PetitionDraftAction, VisualAnalysis, attachment_name,
 )
 
 _CHAT_ACTION_ADAPTER = TypeAdapter(ChatAction)
+
+DRAFT_OFFERS = {
+    "petition_draft": "Dilekçe taslağı hazırlamamı ister misiniz?",
+    "contact_form": "E-posta taslağı hazırlamamı ister misiniz?",
+}
+
+
+def draft_requested(message: str, draft_type: str, previous_summary: str) -> bool:
+    """Yalnızca belirli taslak isteğini veya bekleyen teklifin açık onayını kabul et."""
+    normalized = " ".join(message.lower().replace("i̇", "i").replace(",", " ").split()).strip(" .!?")
+    if re.search(r"\b(istemiyorum|hayır|vazgeçtim|hazırlama|yazma|oluşturma|gerek yok|don't|no)\b", normalized):
+        return False
+    offer = DRAFT_OFFERS[draft_type]
+    if previous_summary.endswith(f"Bekleyen soru: {offer}"):
+        if re.fullmatch(r"(?:evet |tamam )?(evet|olur|tamam|onaylıyorum|hazırla|yaz|oluştur|yes)( lütfen)?", normalized):
+            return True
+    if re.search(r"\b(nasıl yazılır|nasıl hazırlanır|yazmak istemiyorum|istemem)\b", normalized):
+        return False
+    document = r"dilekçe|petition" if draft_type == "petition_draft" else r"e-?posta|e-?mail|mail"
+    return bool(
+        re.search(rf"\b(?:{document})", normalized)
+        and re.search(
+            r"\b(?:hazırla|hazırlar|hazırlayabilir|oluştur|oluşturur|oluşturabilir|yaz|yazabilir|"
+            r"düzenle|istiyorum|yazar|write|draft|prepare)\b", normalized,
+        )
+    )
+
+
+def image_reference_formatter(attachments):
+    image_names = {
+        item["attachment_id"].lower(): attachment_name(item["attachment_id"])
+        for item in attachments if item.get("attachment_id")
+    }
+    pattern = re.compile(
+        r"(?:Görsel\s*-\s*)?\b(" + "|".join(map(re.escape, image_names)) + r")\b",
+        re.IGNORECASE,
+    ) if image_names else None
+
+    def format_references(value):
+        if pattern is None:
+            return value
+        if isinstance(value, str):
+            return pattern.sub(lambda match: image_names[match.group(1).lower()], value)
+        if isinstance(value, list):
+            return [format_references(item) for item in value]
+        if isinstance(value, dict):
+            return {
+                key: item if key in {"reference", "url", "portal_url"} else format_references(item)
+                for key, item in value.items()
+            }
+        return value
+
+    return format_references
 
 
 class ChatProvidersUnavailable(RuntimeError):
@@ -38,6 +91,7 @@ class ProviderResult(BaseModel):
     """Sağlayıcı çağrısından dönen normalize edilmiş sonuç."""
     response_text: str
     summary_text: str
+    user_summary: str = ""
     provider: str
     model: str
     input_tokens: Optional[int] = None
@@ -57,17 +111,25 @@ def petition_intro(response: str, body: str) -> str:
     return response or "Dilekçe taslağınız hazır."
 
 
-def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, Any]:
+def extract_and_parse_json(
+    text: str, default_summary: str = "", *, default_user_summary: str = "", enforce_case_rules: bool = False,
+) -> Dict[str, Any]:
     """Modelden dönen metni akıllıca JSON olarak ayrıştırır; markdown bloklarını temizler."""
+    default_summary = default_summary.partition("\nGörsel kanıt bağlamı:\n")[0]
     if not text:
-        return {"response": "", "summary": default_summary, "actions": [], "title": None}
+        return {
+            "response": "", "summary": default_summary, "assistant_summary": default_summary,
+            "user_summary": default_user_summary, "actions": [], "title": None,
+        }
 
     def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
         response = str(data.get("response") or "").strip()
         raw_actions = data.get("actions", [data.get("action")])
+        original_body = None
         actions: list[ChatAction] = []
         seen: set[str] = set()
         has_draft = False
+        pending = ""
         for raw_action in raw_actions if isinstance(raw_actions, list) else []:
             try:
                 action = _CHAT_ACTION_ADAPTER.validate_python(raw_action)
@@ -77,9 +139,18 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
                 actions = [action]
                 break
             is_draft = action.type in {"contact_form", "petition_draft"}
+            if enforce_case_rules or "case_ready" in data or "draft_consent" in data:
+                if data.get("case_ready") is not True:
+                    pending = "Ürün veya hizmeti, yaşadığınız sorunu ve elinizdeki kanıtları paylaşabilir misiniz?"
+                    continue
+                if is_draft and data.get("draft_consent") != action.type:
+                    pending = DRAFT_OFFERS[action.type]
+                    continue
             if action.type in seen or (is_draft and has_draft):
                 continue
             actions.append(action)
+            if isinstance(action, PetitionDraftAction) and isinstance(raw_action, dict):
+                original_body = raw_action.get("petition_body")
             seen.add(action.type)
             has_draft |= is_draft
         actions = actions[:MAX_CHAT_ACTIONS]
@@ -92,14 +163,25 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
             }
             if frozenset(types) not in permitted_pairs:
                 actions = [actions[0]]
+        if pending and not any(isinstance(action, InputAction) for action in actions):
+            response = pending
         for action in actions:
             if isinstance(action, PetitionDraftAction):
+                if isinstance(original_body, str) and original_body != action.petition_body:
+                    response = petition_intro(response, original_body)
                 response = petition_intro(response, action.petition_body)
         raw_title = data.get("title")
         title = " ".join(raw_title.split())[:50].strip() if isinstance(raw_title, str) else ""
+        assistant_summary = str(data.get("assistant_summary", data.get("summary")) or default_summary).strip()
+        user_summary = str(data.get("user_summary") or default_user_summary).strip()
+        if pending and response == pending:
+            assistant_summary = f"{default_summary}\nBekleyen soru: {pending}".strip()
+            user_summary = f"{default_user_summary}\n- {pending}".strip()
         return {
             "response": response,
-            "summary": str(data.get("summary", default_summary)).strip(),
+            "summary": assistant_summary,
+            "assistant_summary": assistant_summary,
+            "user_summary": user_summary,
             "actions": [action.model_dump() for action in actions],
             "title": title or None,
         }
@@ -132,6 +214,8 @@ def extract_and_parse_json(text: str, default_summary: str = "") -> Dict[str, An
     return {
         "response": cleaned,
         "summary": default_summary,
+        "assistant_summary": default_summary,
+        "user_summary": default_user_summary,
         "actions": [],
         "title": None,
     }
