@@ -25,7 +25,8 @@ class ChatContextFields(BaseModel):
     )
     summary: Optional[str] = Field(
         None,
-        description="Supabase kullanılmayan istemciler için önceki sohbet özeti"
+        description="Eski istemciler için ilk mesajdaki isteğe bağlı bağlam. Devam eden sohbetlerde chat_id yeterlidir.",
+        json_schema_extra={"deprecated": True},
     )
 
 
@@ -248,7 +249,7 @@ class ChatMessageResponse(BaseModel):
     """Hakkım Var asistanının kullanıcıya yanıtı ve güncellenmiş hafıza."""
     success: bool = Field(True, description="İşlem başarılı mı?")
     response: str = Field(..., description="Kullanıcıya gösterilecek asistan yanıtı")
-    summary: str = Field(..., description="Kullanıcı özetinin önceki istemciler için kullanılan alanı")
+    summary: str = Field(..., description="Eski istemciler için user_summary kopyası", json_schema_extra={"deprecated": True})
     user_summary: str = Field("", description="Kullanıcıya gösterilecek Markdown zaman çizelgesi")
     actions: ChatActions = Field(
         description="Gösterim sırasına göre en fazla iki aksiyon. Aksiyon gerekmiyorsa boş liste.",
@@ -351,7 +352,7 @@ class ChatItem(BaseModel):
     id: str
     user_id: Optional[str] = None
     title: str
-    summary: Optional[str] = ""
+    summary: Optional[str] = Field("", description="Eski istemciler için user_summary kopyası", json_schema_extra={"deprecated": True})
     user_summary: str = Field("", description="Kullanıcıya gösterilecek Markdown zaman çizelgesi")
     created_at: str
     updated_at: str

@@ -398,7 +398,7 @@ def build_pdf(filename="OMER_FRONTEND_ENTEGRASYON_KILAVUZU.pdf"):
     story.append(Paragraph("6. Yeni Modül: 'Hakkım Var' Tüketici Danışmanı AI Chat", h1_style))
     chat_intro = Paragraph(
         "<b>Ömer'in Tasarladığı Chat & Hafıza Mimarisi:</b><br/>"
-        "Tüketici uyuşmazlıkları için sohbet hafızasını <b>'summary' (özet)</b> alanı üzerinden yöneten, "
+        "Tüketici uyuşmazlıkları için sohbet hafızasını <b>model_summary</b> alanında yöneten, "
         "kesintisiz hizmet için <b>Çoklu Sağlayıcı Havuzu (Gemini ➔ Groq ➔ OpenRouter)</b> ve "
         "otomatik <b>Anahtar Rotasyonu (Yönetmen)</b> kullanan AI asistan modülüdür.",
         body_style
@@ -414,7 +414,7 @@ def build_pdf(filename="OMER_FRONTEND_ENTEGRASYON_KILAVUZU.pdf"):
 
     story.append(Paragraph("A. Supabase Veritabanı Tabloları", h2_style))
     story.append(Paragraph("Proje kök dizinindeki <code>supabase_schema.sql</code> dosyasını Supabase SQL editöründe çalıştırarak tabloları oluşturabilirsin:", body_style))
-    story.append(Paragraph("• <b>chats:</b> <code>id (uuid)</code>, <code>user_id</code>, <code>title</code>, <code>summary (hafıza)</code>, <code>created_at</code>, <code>updated_at</code>", bullet_style))
+    story.append(Paragraph("• <b>chats:</b> <code>id (uuid)</code>, <code>user_id</code>, <code>title</code>, <code>model_summary</code>, <code>user_summary</code>, <code>created_at</code>, <code>updated_at</code>", bullet_style))
     story.append(Paragraph("• <b>messages:</b> <code>id (uuid)</code>, <code>chat_id</code>, <code>role ('user'/'assistant')</code>, <code>content</code>, <code>sequence</code>", bullet_style))
     story.append(Paragraph("• <b>ai_request_logs:</b> <code>provider</code>, <code>model</code>, <code>tokens</code>, <code>latency_ms</code>, <code>status</code>, <code>error_type</code>", bullet_style))
     story.append(Spacer(1, 8))
@@ -426,7 +426,6 @@ def build_pdf(filename="OMER_FRONTEND_ENTEGRASYON_KILAVUZU.pdf"):
         "<b>Body:</b><br/>"
         "{\n"
         "  \"message\": \"Satıcı bozuk malı geri almıyor, haklarım neler?\",\n"
-        "  \"summary\": \"Kullanıcı 15 Kasım'da faturalı telefon almıştı.\",  // Önceki özet (ilk mesajda boş)\n"
         "  \"image_base64\": null,  // Varsa ayıplı ürün / fatura fotoğrafı\n"
         "  \"chat_id\": \"b2c3d4e5-f6a7-...\"\n"
         "}"
@@ -444,10 +443,10 @@ def build_pdf(filename="OMER_FRONTEND_ENTEGRASYON_KILAVUZU.pdf"):
     story.append(Paragraph(
         "<b>Backend Otomatik Senkronizasyonu:</b> Artık frontend tarafının Supabase ile tek tek uğraşmasına gerek kalmadı! "
         "Backend cevap dönmeden önce şu işlemleri kendisi otomatik yapar:<br/>"
-        "1. İstekte <code>chat_id</code> varsa ve <code>summary</code> boşsa, Supabase'den en güncel hafızayı kendisi çeker.<br/>"
-        "2. Kullanıcının mesajını anında <code>messages</code> tablosuna (role: 'user') yazar.<br/>"
-        "3. AI cevabını üretip <code>messages</code> tablosuna (role: 'assistant') yazar.<br/>"
-        "4. <code>chats</code> tablosundaki <code>summary</code> hafıza alanını günceller.<br/>"
+        "1. İstekte <code>chat_id</code> varsa model bağlamını Supabase'den alır.<br/>"
+        "2. Asistan yanıtını üretir ve doğrular.<br/>"
+        "3. Kullanıcı ve asistan mesajlarını birlikte kaydeder.<br/>"
+        "4. <code>model_summary</code> bağlamını günceller ve yeni olayları <code>user_summary</code> alanına ekler.<br/>"
         "5. Harcanan token, model ve süreyi <code>ai_request_logs</code> tablosuna loglar.",
         body_style
     ))
@@ -456,7 +455,7 @@ def build_pdf(filename="OMER_FRONTEND_ENTEGRASYON_KILAVUZU.pdf"):
         "{\n"
         "  \"success\": true,\n"
         "  \"response\": \"6502 sayılı Tüketici Kanunu m.11 uyarınca 4 seçimlik hakkınız vardır...\",\n"
-        "  \"summary\": \"Kullanıcı 15 Kasım'da aldığı telefonun arızası ve iade hakkı konusunda bilgilendirildi.\",\n"
+        "  \"user_summary\": \"- İade seçenekleri açıklandı.\",\n"
         "  \"metrics\": {\n"
         "    \"provider\": \"gemini\",\n"
         "    \"model\": \"gemini-2.0-flash\",\n"
@@ -475,25 +474,25 @@ def build_pdf(filename="OMER_FRONTEND_ENTEGRASYON_KILAVUZU.pdf"):
     ]))
     story.append(t_res)
     story.append(Spacer(1, 6))
-    story.append(Paragraph("<b>Döngü Kuralı:</b> Dönen <code>summary</code> değerini Supabase'deki ilgili chat kaydına kaydedip, kullanıcının bir sonraki sorusunda body'deki <code>summary</code> alanına koyarak backend'e iletmelisin. Böylece asistan sohbeti asla unutmaz!", body_style))
+    story.append(Paragraph("<b>Devam eden sohbet:</b> Sonraki mesajda <code>chat_id</code> gönderin. Kullanıcıya <code>user_summary</code> alanını Markdown olarak gösterin.", body_style))
     story.append(Spacer(1, 10))
 
     story.append(Paragraph("D. Flutter Chat Gönderim Örneği", h2_style))
     sample_chat_dart = (
         "// Flutter Chat Mesaj Gönderme Örneği<br/>"
-        "Future&lt;void&gt; sendHakkimVarMessage(String userMsg, String currentSummary) async {<br/>"
+        "Future&lt;void&gt; sendHakkimVarMessage(String userMsg, String? chatId) async {<br/>"
         "  final response = await http.post(<br/>"
         "    Uri.parse('https://entegre-proje-backend.onrender.com/api/v1/chat/message'),<br/>"
         "    headers: {'Content-Type': 'application/json'},<br/>"
         "    body: json.encode({<br/>"
         "      'message': userMsg,<br/>"
-        "      'summary': currentSummary,<br/>"
+        "      if (chatId != null) 'chat_id': chatId,<br/>"
         "    }),<br/>"
         "  );<br/>"
         "  final data = json.decode(utf8.decode(response.bodyBytes));<br/>"
         "  if (data['success'] == true) {<br/>"
         "    String botReply = data['response'];<br/>"
-        "    String newSummary = data['summary']; // Supabase chats.summary tablosunu güncelle!<br/>"
+        "    String timeline = data['user_summary'];<br/>"
         "  }<br/>"
         "}"
     )

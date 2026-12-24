@@ -41,7 +41,8 @@ CurrentUser = Annotated[str, Depends(require_user_id)]
         "JPEG/PNG/WebP görseli (`image`) alır. Devam eden sohbetlerde önceki hafıza, "
         "`chat_id` ile Supabase'den alınır; istemcinin `summary` göndermesi gerekmez. "
         "Metin mesajları mevcut sağlayıcı havuzunu, dosya yüklemeleri Gemini görsel modellerini kullanır. "
-        "Yanıtta asistanın hukuki rehberliği, güncellenmiş hafıza özeti ve kullanılan model/token telemetrisi döner."
+        "Yanıtta asistanın yanıtı, kullanıcıya gösterilecek kronolojik Markdown özeti (`user_summary`) "
+        "ve kullanılan model/token telemetrisi döner."
     ),
     responses={
         200: {

@@ -126,7 +126,7 @@ class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
         director.vision_models = ["gemini-vision-test"]
         result = ProviderResult(
             response_text="Görsel analiz edildi.",
-            summary_text="Görsel incelendi.",
+            model_summary="Görsel incelendi.",
             provider="gemini",
             model="gemini-vision-test",
         )
@@ -157,7 +157,7 @@ class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
                 director.vision_models = [primary, fallback]
                 result = ProviderResult(
                     response_text="Görsel analiz edildi.",
-                    summary_text="Görsel incelendi.",
+                    model_summary="Görsel incelendi.",
                     provider="gemini",
                     model=fallback,
                 )
@@ -178,7 +178,7 @@ class VisionFlowTests(unittest.IsolatedAsyncioTestCase):
         created_at = "2026-12-02T12:00:00+00:00"
         result = ProviderResult(
             response_text="Ekranın sağ üstünde çatlak görünüyor.",
-            summary_text="Telefon ekranındaki çatlak incelendi.",
+            model_summary="Telefon ekranındaki çatlak incelendi.",
             provider="gemini",
             model="gemini-vision-test",
             visual_analysis=VisualAnalysis(

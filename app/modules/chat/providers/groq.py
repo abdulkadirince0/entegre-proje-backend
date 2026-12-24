@@ -20,13 +20,12 @@ class GroqProvider:
         api_key: str,
         model: str,
         message: str,
-        summary: str = "",
+        model_summary: str = "",
         image_base64: Optional[str] = None,
         image_url: Optional[str] = None,
         timeout_seconds: float = 20.0,
         *,
         generate_title: bool = False,
-        user_summary: str = "",
     ) -> ProviderResult:
         start_time = time.perf_counter()
         headers = {
@@ -34,7 +33,7 @@ class GroqProvider:
             "Content-Type": "application/json",
         }
 
-        user_content = f"assistant_summary: {summary}\nuser_summary: {user_summary}\nmessage: {message}"
+        user_content = f"model_summary: {model_summary}\nmessage: {message}"
         if image_url:
             user_content = f"[Ekli Görsel URL: {image_url}]\n" + user_content
         elif image_base64:
@@ -83,11 +82,11 @@ class GroqProvider:
         total_tokens = usage.get("total_tokens")
 
         parsed = extract_and_parse_json(
-            raw_text, default_summary=summary, default_user_summary=user_summary, enforce_case_rules=True,
+            raw_text, default_model_summary=model_summary, enforce_case_rules=True,
         )
         return ProviderResult(
             response_text=parsed["response"],
-            summary_text=parsed["summary"],
+            model_summary=parsed["model_summary"],
             user_summary=parsed["user_summary"],
             actions=parsed["actions"],
             title=parsed["title"] if generate_title else None,

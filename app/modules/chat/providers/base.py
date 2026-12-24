@@ -90,7 +90,7 @@ class ProviderAPIError(Exception):
 class ProviderResult(BaseModel):
     """Sağlayıcı çağrısından dönen normalize edilmiş sonuç."""
     response_text: str
-    summary_text: str
+    model_summary: str
     user_summary: str = ""
     provider: str
     model: str
@@ -112,14 +112,14 @@ def petition_intro(response: str, body: str) -> str:
 
 
 def extract_and_parse_json(
-    text: str, default_summary: str = "", *, default_user_summary: str = "", enforce_case_rules: bool = False,
+    text: str, default_model_summary: str = "", *, enforce_case_rules: bool = False,
 ) -> Dict[str, Any]:
     """Modelden dönen metni akıllıca JSON olarak ayrıştırır; markdown bloklarını temizler."""
-    default_summary = default_summary.partition("\nGörsel kanıt bağlamı:\n")[0]
+    default_model_summary = default_model_summary.partition("\nGörsel kanıt bağlamı:\n")[0]
     if not text:
         return {
-            "response": "", "summary": default_summary, "assistant_summary": default_summary,
-            "user_summary": default_user_summary, "actions": [], "title": None,
+            "response": "", "model_summary": default_model_summary,
+            "user_summary": "", "actions": [], "title": None,
         }
 
     def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -172,15 +172,16 @@ def extract_and_parse_json(
                 response = petition_intro(response, action.petition_body)
         raw_title = data.get("title")
         title = " ".join(raw_title.split())[:50].strip() if isinstance(raw_title, str) else ""
-        assistant_summary = str(data.get("assistant_summary", data.get("summary")) or default_summary).strip()
-        user_summary = str(data.get("user_summary") or default_user_summary).strip()
+        memory = data.get("model_summary") or data.get("assistant_summary") or data.get("summary")
+        model_summary = memory.strip() if isinstance(memory, str) and memory.strip() else default_model_summary
+        events = data.get("user_summary")
+        user_summary = events.strip() if isinstance(events, str) else ""
         if pending and response == pending:
-            assistant_summary = f"{default_summary}\nBekleyen soru: {pending}".strip()
-            user_summary = f"{default_user_summary}\n- {pending}".strip()
+            model_summary = f"{default_model_summary}\nBekleyen soru: {pending}".strip()
+            user_summary = "" if pending in DRAFT_OFFERS.values() else "- Ürün, sorun ve kanıt bilgileri istendi."
         return {
             "response": response,
-            "summary": assistant_summary,
-            "assistant_summary": assistant_summary,
+            "model_summary": model_summary,
             "user_summary": user_summary,
             "actions": [action.model_dump() for action in actions],
             "title": title or None,
@@ -210,12 +211,14 @@ def extract_and_parse_json(
         except Exception:
             pass
 
+    # Yarım kalan JSON'daki özel bağlamı düz metin yanıtı olarak gösterme.
+    if re.search(r'"(?:model_summary|assistant_summary|summary)"\s*:', cleaned):
+        cleaned = ""
     # 3. Model JSON formatına uymadıysa düz metni cevap olarak kabul et, özeti koru
     return {
         "response": cleaned,
-        "summary": default_summary,
-        "assistant_summary": default_summary,
-        "user_summary": default_user_summary,
+        "model_summary": default_model_summary,
+        "user_summary": "",
         "actions": [],
         "title": None,
     }

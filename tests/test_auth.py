@@ -228,37 +228,42 @@ class AuthTests(unittest.TestCase):
         self.assertNotIn("storage_path", item)
         self.assertEqual(len(signed_paths), 1)
 
-    def test_chat_memory_is_separate_and_backward_compatible(self):
+    def test_chat_memory_uses_only_the_two_summary_columns(self):
         import asyncio
         from app.modules.chat.supabase_service import SupabaseService
 
-        payloads = []
+        memory = {"model_summary": "Özel bağlam", "user_summary": "- Bilgi istendi."}
 
         def handle(request):
             if request.method == "PATCH":
-                payloads.append(json.loads(request.content))
-                if len(payloads) == 1:
-                    return httpx.Response(400, json={"code": "PGRST204"})
+                self.assertEqual(json.loads(request.content), memory)
                 return httpx.Response(204)
+            if request.method == "POST":
+                data = json.loads(request.content)
+                self.assertEqual(data, {"title": "Deneme", "user_id": USER, "model_summary": "", "user_summary": ""})
+                return httpx.Response(201, json=[{"id": CHAT_ID}])
             if request.url.path == "/auth/v1/user":
                 return httpx.Response(200, json={"id": USER})
-            row = {
+            if "order" in request.url.params:
+                columns = request.url.params["select"].split(",")
+                self.assertNotIn("model_summary", columns)
+                self.assertNotIn("summary", columns)
+            return httpx.Response(200, json=[{
                 "id": CHAT_ID, "title": "Deneme", "created_at": "2026-12-24", "updated_at": "2026-12-24",
-                **payloads[-1],
-            }
-            return httpx.Response(200, json=[row])
+                **memory,
+            }])
 
         self.mock_supabase(handle)
-        for _ in range(2):
-            self.assertTrue(asyncio.run(SupabaseService.update_chat_summary(CHAT_ID, "Özel bağlam", "- Bilgi istendi.")))
-            row = asyncio.run(SupabaseService.get_chat(CHAT_ID, user_id=USER))
-            self.assertEqual(row["assistant_summary"], "Özel bağlam")
-            self.assertEqual(row["user_summary"], "- Bilgi istendi.")
-            listing = self.client.get(f"{CHAT}/chats", headers={"Authorization": "Bearer owner"})
-            self.assertEqual(listing.json()["chats"][0]["user_summary"], "- Bilgi istendi.")
-            self.assertNotIn("Özel bağlam", listing.text)
-        self.assertEqual(payloads[-1]["assistant_summary"], "Özel bağlam")
-        self.assertEqual(payloads[-1]["user_summary"], "- Bilgi istendi.")
+        self.assertEqual(asyncio.run(SupabaseService.create_chat(user_id=USER, title="Deneme"))["id"], CHAT_ID)
+        self.assertTrue(asyncio.run(SupabaseService.update_chat_summary(CHAT_ID, **memory)))
+        row = asyncio.run(SupabaseService.get_chat(CHAT_ID, user_id=USER))
+        self.assertEqual(row["model_summary"], "Özel bağlam")
+        listing = self.client.get(f"{CHAT}/chats", headers={"Authorization": "Bearer owner"})
+        item = listing.json()["chats"][0]
+        self.assertEqual(item["user_summary"], memory["user_summary"])
+        self.assertEqual(item["summary"], item["user_summary"])
+        self.assertNotIn("model_summary", item)
+        self.assertNotIn("Özel bağlam", listing.text)
 
 
 if __name__ == "__main__":

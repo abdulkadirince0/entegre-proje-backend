@@ -73,14 +73,13 @@ class AIDirector:
     async def execute_chat(
         self,
         message: str,
-        summary: str = "",
+        model_summary: str = "",
         image_base64: Optional[str] = None,
         image_url: Optional[str] = None,
         image_bytes: Optional[bytes] = None,
         image_mime_type: Optional[str] = None,
         *,
         generate_title: bool = False,
-        user_summary: str = "",
     ) -> Tuple[ProviderResult, AIExecutionMetrics]:
         """Tüm sağlayıcılar ve anahtarlar arasında akıllı rotasyon yaparak yanıt üretir."""
         total_start = time.perf_counter()
@@ -121,9 +120,8 @@ class AIDirector:
                                 api_key=api_key,
                                 model=model_name,
                                 generate_title=generate_title,
-                                user_summary=user_summary,
                                 message=message,
-                                summary=summary,
+                                model_summary=model_summary,
                                 image_base64=image_base64,
                                 image_url=image_url,
                                 image_bytes=image_bytes,
@@ -134,9 +132,8 @@ class AIDirector:
                                 api_key=api_key,
                                 model=model_name,
                                 generate_title=generate_title,
-                                user_summary=user_summary,
                                 message=message,
-                                summary=summary,
+                                model_summary=model_summary,
                                 image_base64=image_base64,
                                 image_url=image_url,
                             )
@@ -145,9 +142,8 @@ class AIDirector:
                                 api_key=api_key,
                                 model=model_name,
                                 generate_title=generate_title,
-                                user_summary=user_summary,
                                 message=message,
-                                summary=summary,
+                                model_summary=model_summary,
                                 image_base64=image_base64,
                                 image_url=image_url,
                             )
@@ -222,9 +218,8 @@ class AIDirector:
                                 api_key=api_key,
                                 model=d_model,
                                 generate_title=generate_title,
-                                user_summary=user_summary,
                                 message=message,
-                                summary=summary,
+                                model_summary=model_summary,
                                 image_base64=image_base64,
                                 image_url=image_url,
                                 image_bytes=image_bytes,
@@ -264,11 +259,11 @@ class AIDirector:
         has_any_keys = any(len(k) > 0 for k in self.key_pools.values())
         if not has_any_keys and not has_image:
             logger.info("[Yönetmen] Çevre değişkenlerinde API anahtarı tanımlanmadığı için akıllı simülasyon yanıtı üretiliyor.")
-            mock_res, mock_summary = self._generate_development_mock(message, summary)
+            mock_res, mock_summary = self._generate_development_mock(message, model_summary)
             res = ProviderResult(
                 response_text=mock_res,
-                summary_text=mock_summary,
-                user_summary=user_summary or "- Danışma başlatıldı.",
+                model_summary=mock_summary,
+                user_summary="- Ürün ve işlem bilgileri istendi.",
                 provider="demo_mode",
                 model="tuketici-kanunu-v1",
                 input_tokens=len(message) // 4,
@@ -304,7 +299,7 @@ class AIDirector:
         raise ChatProvidersUnavailable(metrics)
 
     @staticmethod
-    def _generate_development_mock(message: str, summary: str) -> Tuple[str, str]:
+    def _generate_development_mock(message: str, model_summary: str) -> Tuple[str, str]:
         """API key tanımlanmadığında testlerin ve lokal geliştirmenin aksamaması için örnek yanıt döner."""
         msg_l = message.lower()
         if "iade" in msg_l or "bozuk" in msg_l or "ayıp" in msg_l:
@@ -320,8 +315,9 @@ class AIDirector:
                 "tüm tüketici uyuşmazlıklarında size mevzuat çerçevesinde rehberlik edebilirim. "
                 "Lütfen ürünün ne zaman alındığını ve satıcıyla olan durumu detaylandırır mısınız?"
             )
-            new_summary = summary or "Kullanıcı tüketici danışmanlığı başlattı."
-        return resp, new_summary
+            new_summary = "Kullanıcı tüketici danışmanlığı başlattı. Satın alma ve satıcı bilgileri soruldu."
+        previous = model_summary.partition("\nGörsel kanıt bağlamı:\n")[0]
+        return resp, f"{previous}\n{new_summary}".strip()
 
 
 director = AIDirector()

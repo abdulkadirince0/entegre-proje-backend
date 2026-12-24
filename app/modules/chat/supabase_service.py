@@ -14,19 +14,6 @@ from pydantic import ValidationError
 logger = logging.getLogger("supabase_service")
 
 
-def _read_chat_summaries(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Şema geçişi sırasında eski sütunda tutulan çift özeti de oku."""
-    legacy = row.get("summary")
-    if row.get("assistant_summary") is None and isinstance(legacy, str) and legacy.startswith('{"chat_memory_v1":'):
-        try:
-            memory = json.loads(legacy)["chat_memory_v1"]
-            if isinstance(memory.get("assistant_summary"), str) and isinstance(memory.get("user_summary"), str):
-                row.update(assistant_summary=memory["assistant_summary"], user_summary=memory["user_summary"])
-        except (ValueError, AttributeError, KeyError):
-            pass
-    return row
-
-
 class SupabaseService:
     """Supabase PostgREST REST API istemcisi.
     
@@ -73,7 +60,7 @@ class SupabaseService:
 
     @classmethod
     async def get_chat(cls, chat_id: str, *, user_id: str) -> Optional[Dict[str, Any]]:
-        """Sohbeti ID'ye göre getirir (Güncel summary'yi almak için)."""
+        """Sohbeti ID'ye göre getirir (Güncel sohbet hafızasını almak için)."""
         if not cls.is_configured() or not cls.is_valid_uuid(chat_id) or not cls.is_valid_uuid(user_id):
             return None
 
@@ -84,7 +71,7 @@ class SupabaseService:
                 if res.status_code == 200:
                     records = res.json()
                     if records and len(records) > 0:
-                        return _read_chat_summaries(records[0])
+                        return records[0]
                 else:
                     logger.warning(f"Supabase get_chat hatası: {res.status_code} - {res.text}")
         except Exception as e:
@@ -100,7 +87,8 @@ class SupabaseService:
         url = f"{cls._clean_base_url()}/chats"
         payload = {
             "title": (title or "Yeni Danışma")[:100],
-            "summary": "",
+            "model_summary": "",
+            "user_summary": "",
         }
         payload["user_id"] = user_id
 
@@ -118,28 +106,19 @@ class SupabaseService:
         return None
 
     @classmethod
-    async def update_chat_summary(cls, chat_id: str, summary: str, user_summary: str) -> bool:
-        """Sohbetin summary (hafıza) alanını ve updated_at zamanını günceller."""
+    async def update_chat_summary(cls, chat_id: str, model_summary: str, user_summary: str) -> bool:
+        """İki özeti aynı Supabase isteğinde birlikte günceller."""
         if not cls.is_configured() or not chat_id:
             return False
 
         url = f"{cls._clean_base_url()}/chats?id=eq.{chat_id}"
         payload = {
-            "summary": summary,
-            "assistant_summary": summary,
+            "model_summary": model_summary,
             "user_summary": user_summary,
         }
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.patch(url, json=payload, headers=cls._get_headers())
-                # PostgREST şema önbelleği güncellenene kadar iki özeti birlikte koru.
-                if res.status_code == 400 and res.json().get("code") in ("PGRST204", "42703"):
-                    memory = {"assistant_summary": summary, "user_summary": user_summary}
-                    res = await client.patch(
-                        url,
-                        json={"summary": json.dumps({"chat_memory_v1": memory}, ensure_ascii=False)},
-                        headers=cls._get_headers(),
-                    )
                 if res.status_code in (200, 204):
                     return True
                 else:
@@ -495,14 +474,14 @@ class SupabaseService:
         if not cls.is_configured() or not cls.is_valid_uuid(user_id):
             return []
 
-        url = f"{cls._clean_base_url()}/chats?select=*&order=updated_at.desc&limit={limit}&offset={offset}"
+        url = f"{cls._clean_base_url()}/chats?select=id,user_id,title,user_summary,created_at,updated_at&order=updated_at.desc&limit={limit}&offset={offset}"
         url += f"&user_id=eq.{user_id}"
 
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(url, headers=cls._get_headers())
                 if res.status_code == 200:
-                    return [_read_chat_summaries(row) for row in res.json()]
+                    return res.json()
                 logger.warning(f"Supabase list_chats hatası: {res.status_code} - {res.text}")
         except Exception as e:
             logger.error(f"Supabase list_chats bağlantı hatası: {str(e)}")

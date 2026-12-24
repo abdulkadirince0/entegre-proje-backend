@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sys
+import httpx
 from pathlib import Path
 from unittest.mock import patch, AsyncMock
 
@@ -42,8 +43,9 @@ def test_system_prompt():
     assert 'Include a top-level "title"' in chat_system_prompt(generate_title=True)
     assert 'Omit the top-level "title"' in chat_system_prompt(generate_title=False)
     assert 'zero, one, or two entries' in HAKKIM_VAR_SYSTEM_PROMPT
-    assert "100–400 tokens" in HAKKIM_VAR_SYSTEM_PROMPT
-    assert "assistant_summary" in HAKKIM_VAR_SYSTEM_PROMPT
+    assert "model_summary" in HAKKIM_VAR_SYSTEM_PROMPT
+    assert "plain text without Markdown" in HAKKIM_VAR_SYSTEM_PROMPT
+    assert "assistant_summary" not in HAKKIM_VAR_SYSTEM_PROMPT
     assert "user_summary" in HAKKIM_VAR_SYSTEM_PROMPT
     assert not draft_requested("Telefonum bozuldu, ne yapmalıyım?", "petition_draft", "")
     assert not draft_requested("Dilekçe nasıl yazılır?", "petition_draft", "")
@@ -52,8 +54,36 @@ def test_system_prompt():
     assert draft_requested("Evet, hazırla.", "petition_draft", pending)
     assert not draft_requested("Evet", "contact_form", pending)
     assert not draft_requested("Hayır, dilekçe istemiyorum.", "petition_draft", pending)
-    assert extract_and_parse_json("Düz yanıt", "Özet\nGörsel kanıt bağlamı:\n[]")["assistant_summary"] == "Özet"
+    assert extract_and_parse_json("Düz yanıt", "Özet\nGörsel kanıt bağlamı:\n[]")["model_summary"] == "Özet"
     print("✓ test_system_prompt başarılı.")
+
+
+def test_summary_timeline():
+    from app.modules.chat.service import extend_user_summary
+    from app.modules.chat.schemas import ContactFormAction
+
+    request = "- **Talep:** E-posta taslağı istendi."
+    contact = ContactFormAction(
+        company="Örnek", domain=None, email=None, subject="İade", body="Merhaba",
+    )
+    timeline = extend_user_summary("", request, [contact], "Taslağınız hazır.")
+    assert timeline == f"## Süreç\n\n{request}\n- E-posta taslağı hazırlandı."
+    assert "gönderildi" not in timeline
+    sent = "- **E-posta:** E-postayı gönderdiğinizi belirttiniz."
+    continued = extend_user_summary(timeline, sent, [], "Bilgiyi aldım.")
+    assert continued == f"{timeline}\n{sent}"
+    assert extend_user_summary(continued, "", [], "Tamam.") == continued
+    assert extend_user_summary(continued, sent, [], "Tamam.") == continued
+    offer = extend_user_summary("", "", [], DRAFT_OFFERS["petition_draft"])
+    assert "onay istendi" in offer and "hazırlandı" not in offer
+
+    prior = "Kullanıcı ürün bedelini bildirdi."
+    for raw in ("", "Düz metin", '{"response":"Yanıt","model_summary":null,"user_summary":{}}'):
+        result = extract_and_parse_json(raw, default_model_summary=prior)
+        assert result["model_summary"] == prior
+        assert result["user_summary"] == ""
+    broken = extract_and_parse_json('{"response":"Yanıt", "model_summary":"Gizli bilgi')
+    assert "Gizli bilgi" not in broken["response"]
 
 
 def test_json_extractor():
@@ -62,25 +92,25 @@ def test_json_extractor():
     raw1 = '{"response": "Tüketici Kanunu m.11 kapsamındadır.", "summary": "Ayıplı mal bildirildi."}'
     p1 = extract_and_parse_json(raw1)
     assert p1["response"] == "Tüketici Kanunu m.11 kapsamındadır."
-    assert p1["summary"] == "Ayıplı mal bildirildi."
+    assert p1["model_summary"] == "Ayıplı mal bildirildi."
 
     # 2. Markdown bloklu JSON (```json ... ```)
     raw2 = '```json\n{"response": "İade hakkınız var.", "summary": "İade talep edildi."}\n```'
     p2 = extract_and_parse_json(raw2)
     assert p2["response"] == "İade hakkınız var."
-    assert p2["summary"] == "İade talep edildi."
+    assert p2["model_summary"] == "İade talep edildi."
 
     # 3. Metin içinde JSON
     raw3 = 'İşte yanıtım:\n{"response": "THH başvurusu yapabilirsiniz.", "summary": "THH bilgisi verildi."}\nİyi günler.'
     p3 = extract_and_parse_json(raw3)
     assert p3["response"] == "THH başvurusu yapabilirsiniz."
-    assert p3["summary"] == "THH bilgisi verildi."
+    assert p3["model_summary"] == "THH bilgisi verildi."
 
     # 4. JSON olmayan düz metin
     raw4 = "Sadece düz metin cevap"
-    p4 = extract_and_parse_json(raw4, default_summary="Eski özet")
+    p4 = extract_and_parse_json(raw4, default_model_summary="Eski özet")
     assert p4["response"] == "Sadece düz metin cevap"
-    assert p4["summary"] == "Eski özet"
+    assert p4["model_summary"] == "Eski özet"
     assert p4["actions"] == []
 
     # 5. Şirket iletişim aksiyonu
@@ -165,12 +195,12 @@ def test_json_extractor():
     ):
         payload = {
             "response": "Taslak", "case_ready": ready, "draft_consent": consent, "actions": [draft],
-            "assistant_summary": "Ayrıntılı hafıza", "user_summary": "- Ürün bilgileri alındı.",
+            "model_summary": "Ayrıntılı hafıza", "user_summary": "- Ürün bilgileri alındı.",
         }
         output = extract_and_parse_json(json.dumps(payload), enforce_case_rules=True)
         assert bool(output["actions"]) == allowed
         if allowed:
-            assert output["assistant_summary"] == "Ayrıntılı hafıza"
+            assert output["model_summary"] == "Ayrıntılı hafıza"
             assert output["user_summary"] == "- Ürün bilgileri alındı."
         else:
             assert output["response"].endswith("?")
@@ -220,13 +250,52 @@ def test_json_extractor():
         "input", "contact_form", "flowchart", "petition_draft", "case_strength",
     }
     try:
-        ProviderResult(response_text="Yanıt", summary_text="", provider="gemini", model="test",
+        ProviderResult(response_text="Yanıt", model_summary="", provider="gemini", model="test",
                        actions=[draft, flowchart, company])
     except ValueError as exc:
         assert exc.errors()[0]["type"] == "too_long"
     else:
         raise AssertionError("Üç aksiyon şema doğrulamasından geçmemeli.")
     print("✓ test_json_extractor başarılı.")
+
+
+async def test_summary_provider_contracts():
+    from app.modules.chat.providers.gemini import GeminiProvider
+    from app.modules.chat.providers.groq import GroqProvider
+    from app.modules.chat.providers.openrouter import OpenRouterProvider
+
+    memory = "Fatura incelendi. E-posta taslağı hazırlandı. Gönderim teyidi bekleniyor."
+    event = "- **E-posta:** E-postayı gönderdiğinizi belirttiniz."
+    answer = json.dumps({
+        "response": "Satıcıdan yanıt aldınız mı?",
+        "model_summary": "Kullanıcı gönderimi bildirdi, satıcı yanıtı soruldu.",
+        "user_summary": event,
+        "actions": [],
+    })
+
+    def handle(request):
+        payload = json.loads(request.content)
+        if "contents" in payload:
+            prompt = payload["system_instruction"]["parts"][0]["text"]
+            content = payload["contents"][0]["parts"][-1]["text"]
+            data = {"candidates": [{"content": {"parts": [{"text": answer}]}}]}
+        else:
+            prompt, content = (item["content"] for item in payload["messages"])
+            data = {"choices": [{"message": {"content": answer}}]}
+        assert "model_summary" in prompt and "user_summary" in prompt
+        assert content == f"model_summary: {memory}\nmessage: E-postayı gönderdim."
+        return httpx.Response(200, json=data)
+
+    make_client = httpx.AsyncClient
+    with patch("httpx.AsyncClient", side_effect=lambda **kwargs: make_client(
+        transport=httpx.MockTransport(handle), **kwargs
+    )):
+        for provider in (GeminiProvider, GroqProvider, OpenRouterProvider):
+            result = await provider.generate(
+                api_key="mock", model="mock", message="E-postayı gönderdim.", model_summary=memory,
+            )
+            assert result.model_summary == "Kullanıcı gönderimi bildirdi, satıcı yanıtı soruldu."
+            assert result.user_summary == event
 
 
 async def test_director_key_rotation():
@@ -244,7 +313,7 @@ async def test_director_key_rotation():
             raise QuotaExceededError("Key 1 kotası doldu", provider="gemini", model=model)
         return ProviderResult(
             response_text="Key 2 ile başarıyla yanıt üretildi.",
-            summary_text="Özet güncellendi.",
+            model_summary="Özet güncellendi.",
             provider="gemini",
             model=model,
             input_tokens=100,
@@ -271,12 +340,12 @@ async def test_director_provider_fallback():
         raise QuotaExceededError("Tüm Gemini modelleri ve keyleri tükendi", provider="gemini", model="gemini-flash")
 
     async def mock_gemini_empty(model, **kwargs):
-        return ProviderResult(response_text="  ", summary_text="", provider="gemini", model=model)
+        return ProviderResult(response_text="  ", model_summary="", provider="gemini", model=model)
 
     async def mock_groq_success(api_key, model, **kwargs):
         return ProviderResult(
             response_text="Groq sağlayıcısı devreye girdi ve cevap verdi.",
-            summary_text="Groq özeti.",
+            model_summary="Groq özeti.",
             provider="groq",
             model=model,
             input_tokens=80,
@@ -311,7 +380,7 @@ async def test_chat_message_endpoint():
     assert res.success is True
     assert res.actions == []
     assert len(res.response) > 0
-    assert len(res.summary) > 0
+    assert res.user_summary.startswith("## Süreç")
     assert res.metrics is not None
     assert res.metrics.status == "success"
     print("✓ test_chat_message_endpoint başarılı.")
@@ -340,7 +409,7 @@ async def test_supabase_automatic_sync():
     async def mock_get_chat(chat_id, *, user_id):
         assert user_id == TEST_USER
         return {
-            "id": chat_id, "summary": "Eski özet", "assistant_summary": "Ayrıntılı hafıza",
+            "id": chat_id, "summary": "Eski özet", "model_summary": "Ayrıntılı hafıza",
             "user_summary": "- Ürün bilgileri istendi.",
         }
 
@@ -348,8 +417,8 @@ async def test_supabase_automatic_sync():
         saved_messages.extend(messages)
         return True
 
-    async def mock_update_summary(chat_id, summary, user_summary):
-        updated_summaries[chat_id] = (summary, user_summary)
+    async def mock_update_summary(chat_id, model_summary, user_summary):
+        updated_summaries[chat_id] = (model_summary, user_summary)
         return True
 
     async def mock_log_ai(chat_id, metrics):
@@ -364,7 +433,7 @@ async def test_supabase_automatic_sync():
          patch.object(SupabaseService, "log_ai_request", side_effect=mock_log_ai), \
          patch("app.modules.chat.service.director.execute_chat", new=AsyncMock()) as execute:
         execute.return_value = (
-            ProviderResult(response_text="Yanıt", summary_text="Özel bağlam", provider="gemini", model="test",
+            ProviderResult(response_text="Yanıt", model_summary="Özel bağlam", provider="gemini", model="test",
                            user_summary="- Kargo hasarı bildirildi."),
             AIExecutionMetrics(provider="gemini", model="test", status="success", latency_ms=1),
         )
@@ -386,17 +455,69 @@ async def test_supabase_automatic_sync():
         assert saved_messages[1]["role"] == "assistant"
         assert saved_messages[1]["type"] == "message"
         # 2. Güncellenmiş summary Supabase'e yazıldı mı?
-        assert updated_summaries["chat-uuid-123"] == ("Özel bağlam", "- Kargo hasarı bildirildi.")
-        assert execute.await_args.kwargs["summary"] == "Ayrıntılı hafıza"
-        assert execute.await_args.kwargs["user_summary"] == "- Ürün bilgileri istendi."
+        timeline = "- Ürün bilgileri istendi.\n- Kargo hasarı bildirildi."
+        assert updated_summaries["chat-uuid-123"] == ("Özel bağlam", timeline)
+        assert execute.await_args.kwargs["model_summary"] == "Ayrıntılı hafıza"
+        assert "user_summary" not in execute.await_args.kwargs
         assert execute.await_args.kwargs["generate_title"] is False
-        assert res.summary == res.user_summary == "- Kargo hasarı bildirildi."
+        assert res.model_dump()["summary"] == res.user_summary == timeline
         assert "Özel bağlam" not in res.model_dump_json()
         # 3. AI istek telemetrisi loglandı mı?
         assert len(logged_metrics) == 1
         assert logged_metrics[0]["chat_id"] == "chat-uuid-123"
 
     print("✓ test_supabase_automatic_sync başarılı (Otomatik summary çekme, mesaj kaydı ve loglama doğrulandı).")
+
+
+async def test_draft_confirmation_and_chronological_memory():
+    """Önce teklif, sonra taslak, son olarak kullanıcının gönderim bildirimi kaydedilir."""
+    from app.modules.chat.schemas import ContactFormAction
+    from app.modules.chat.service import ChatService
+
+    chat_id = "11111111-1111-4111-8111-111111111111"
+    row = {"id": chat_id, "model_summary": "Özel bağlam", "user_summary": ""}
+    form = ContactFormAction(company="Firma", subject="İade", body="Taslak metni")
+    metrics = AIExecutionMetrics(provider="gemini", model="test", status="success", latency_ms=1)
+
+    async def update(chat_id, model_summary, user_summary):
+        row.update(model_summary=model_summary, user_summary=user_summary)
+        return True
+
+    async def generate(**kwargs):
+        assert kwargs["model_summary"] == row["model_summary"]
+        assert "user_summary" not in kwargs
+        sent = kwargs["message"] == "Gönderdim."
+        return ProviderResult(
+            response_text="Yanıt bekleniyor." if sent else "Taslak hazır.",
+            provider="gemini", model="test",
+            model_summary="Gönderim bildirildi." if sent else "Taslak hazırlandı.",
+            user_summary="- E-postayı gönderdiğinizi belirttiniz." if sent else "- E-posta taslağı istendi.",
+            actions=[] if sent else [form],
+        ), metrics
+
+    with patch.object(SupabaseService, "is_configured", return_value=True), \
+         patch.object(SupabaseService, "get_chat", new=AsyncMock(return_value=row)), \
+         patch.object(SupabaseService, "get_chat_image_context", new=AsyncMock(return_value=[])), \
+         patch.object(SupabaseService, "save_messages", new=AsyncMock(return_value=True)), \
+         patch.object(SupabaseService, "update_chat_summary", side_effect=update), \
+         patch.object(SupabaseService, "log_ai_request", new=AsyncMock(return_value=True)), \
+         patch("app.modules.chat.service.director.execute_chat", side_effect=generate):
+        for message in ("İade istiyorum.", "Evet, hazırla.", "Gönderdim."):
+            response = await ChatService.handle_message(
+                ChatMessageRequest(chat_id=chat_id, message=message, summary="İstemciden eski metin"),
+                user_id=TEST_USER,
+            )
+            assert response.user_summary == row["user_summary"]
+            assert row["model_summary"] not in response.model_dump_json()
+            if message == "İade istiyorum.":
+                assert not response.actions and "onay istendi" in response.user_summary
+            if message == "Evet, hazırla.":
+                assert response.actions == [form] and "gönderdiğinizi" not in response.user_summary
+    assert row["user_summary"].splitlines() == [
+        "## Süreç", "", "- E-posta taslağı hazırlamak için onay istendi.",
+        "- E-posta taslağı istendi.", "- E-posta taslağı hazırlandı.",
+        "- E-postayı gönderdiğinizi belirttiniz.",
+    ]
 
 
 async def test_failed_chat_reply_and_retry_persist_only_success():
@@ -406,7 +527,7 @@ async def test_failed_chat_reply_and_retry_persist_only_success():
     success = AIExecutionMetrics(provider="gemini", model="test-model", latency_ms=10, status="success")
     result = ProviderResult(
         response_text="Yanıt geldi.",
-        summary_text="Güncel özet",
+        model_summary="Güncel özet",
         provider="gemini",
         model="test-model",
     )
@@ -456,7 +577,7 @@ async def test_multiple_actions_persistence():
     saved_messages = []
     result = ProviderResult(
         response_text="Süreci bu adımlarla takip edebilirsiniz.",
-        summary_text="Başvuru süreci adım adım açıklandı.",
+        model_summary="Başvuru süreci adım adım açıklandı.",
         provider="gemini",
         model="test-model",
         actions=[
@@ -650,7 +771,7 @@ async def test_director_dynamic_gemini_discovery():
             raise ProviderAPIError("Model not found", provider="gemini", model=model, status_code=404)
         return ProviderResult(
             response_text="Keşfedilen model yanıt verdi.",
-            summary_text="Özet.",
+            model_summary="Özet.",
             provider="gemini",
             model=model,
         )
@@ -673,7 +794,7 @@ async def test_chat_management_endpoints():
             "id": sample_chat_id,
             "user_id": None,
             "title": "Kulaklık İadesi",
-            "summary": "Kulaklık 3 günde arızalandı.",
+            "user_summary": "- Kulaklık 3 günde arızalandı.",
             "created_at": "2026-12-01T10:00:00+00:00",
             "updated_at": "2026-12-01T10:05:00+00:00",
         }
@@ -753,12 +874,15 @@ async def run_all_chat_tests():
     print("HAKKIM VAR AI ASİSTANI VE ÇOKLU SAĞLAYICI TESTLERİ")
     print("=" * 55)
     test_system_prompt()
+    test_summary_timeline()
+    await test_summary_provider_contracts()
     test_json_extractor()
     await test_director_key_rotation()
     await test_director_provider_fallback()
     await test_chat_message_endpoint()
     test_providers_status_endpoint()
     await test_supabase_automatic_sync()
+    await test_draft_confirmation_and_chronological_memory()
     await test_failed_chat_reply_and_retry_persist_only_success()
     await test_multiple_actions_persistence()
     await test_per_chat_sequence_generation()

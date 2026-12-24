@@ -184,7 +184,7 @@ Standart yanıt ürün adı, marka, gramaj, kategori, fotoğraflar, içindekiler
 Bu modül, kullanıcıların yaşadığı ayıplı mal, cayma hakkı, garanti, iade ve tüketici uyuşmazlıklarında rehberlik eden yapay zeka asistanıdır.
 
 ### 🧠 Mimari Özellikleri:
-1. **Sohbet hafızası:** `assistant_summary` sunucuda ayrıntılı bağlamı, `user_summary` kullanıcıya gösterilecek Markdown zaman çizelgesini tutar. Eski istemciler için yanıttaki `summary` kullanıcı özetini taşır. Devam eden sohbetlerde `chat_id` yeterlidir.
+1. **Sohbet hafızası:** Sunucu sonraki turda özel `model_summary` alanını bağlam olarak modele verir. Kullanıcıya gösterilen `user_summary`, önceki olayların sonuna yeni gelişmelerin eklendiği Markdown zaman çizelgesidir. Devam eden sohbetlerde istemci `chat_id` gönderir.
 2. **Çoklu Sağlayıcı Öncelik Havuzu (Multi-Provider Priority):**
    * **1. Öncelik:** Google Gemini (`gemini-2.0-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`)
    * **2. Öncelik:** Groq (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`)
@@ -227,7 +227,6 @@ Authorization: Bearer <access_token>
 
 {
   "message": "Satın aldığım telefon 3 gün sonra arızalandı, satıcı iade almıyor. Ne yapabilirim?",
-  "summary": "Kullanıcı 15 Kasım'da faturalı bir telefon almış.",
   "chat_id": "b2c3d4e5-f6a7-..."
 }
 ```
@@ -249,7 +248,8 @@ Multipart isteğinde `chat_id` yerine `conversation_id` da kabul edilir. Yalnız
 {
   "success": true,
   "response": "6502 sayılı Tüketicinin Korunması Hakkında Kanun'un 11. maddesi uyarınca, ayıplı mal tesliminde bedel iadesi, ayıp oranında indirim, ücretsiz onarım veya ayıpsız misli ile değişim olmak üzere 4 seçimlik hakkınız mevcuttur...",
-  "summary": "Kullanıcı ayıplı telefon iadesi ve seçimlik hakları konusunda bilgilendirildi.",
+  "user_summary": "## Süreç\n\n- **Ürün:** Telefon arızası bildirildi.\n- İade seçenekleri açıklandı.",
+  "summary": "## Süreç\n\n- **Ürün:** Telefon arızası bildirildi.\n- İade seçenekleri açıklandı.",
   "actions": [],
   "chat_id": "b2c3d4e5-f6a7-...",
   "metrics": {
@@ -269,7 +269,7 @@ Multipart isteğinde `chat_id` yerine `conversation_id` da kabul edilir. Yalnız
 
 Görselli yanıtlarda `attachments` alanı dosya kimliğini, MIME türünü, boyutunu, süreli imzalı URL'yi ve kaydedilen analiz sonucunu içerir. Eski bir sohbetin mesajları listelendiğinde bu URL Storage üzerinden yeniden üretilir; veritabanında signed URL saklanmaz.
 
-Her sohbet yanıtı Markdown biçimli `response`, kısa `summary` ve sıralı bir `actions` listesi döndürür. Liste en fazla iki öğe içerir. Arayüz her öğeyi `type` alanına göre render edebilir.
+Sohbet yanıtı ve sohbet listesi, kullanıcıya gösterilecek güncel zaman çizelgesini `user_summary` alanında döndürür. Eski istemciler için `summary` aynı değeri taşır. Özel `model_summary` sunucuda kalır. Arayüz, `response` ve `user_summary` alanlarını Markdown olarak görüntüleyebilir. `actions` listesi en fazla iki öğe içerir. Arayüz her öğeyi `type` alanına göre render edebilir.
 
 - `input` gerekli bilgileri `fields` içinde listeler.
 - `contact_form` şirket mesajını hazırlar. Doğrulanamayan adres ve iletişim alanları `null` dönebilir.
@@ -288,7 +288,7 @@ Kayıtlı Gemini, Groq ve OpenRouter anahtarlarının havuz durumunu listeler.
 
 ## 🗄️ Supabase Veritabanı Kurulumu
 Projedeki `supabase_schema.sql` dosyasını Supabase SQL Editöründe çalıştırarak şu tabloları oluşturabilirsiniz:
-* **`chats`**: Mevcut veritabanında `supabase_chat_summaries.sql` dosyasını uygulayın. Eski sohbetlerde ilk başarılı güncellemeye kadar önceki `summary` alanı model hafızası olarak kullanılır. Yeni sütunlar henüz görünmüyorsa iki özet geçici olarak `summary` içinde birlikte tutulur. Sütunlara erişim sağlandıktan sonraki başarılı sohbet turunda ayrı alanlara yazılır.
+* **`chats`**: Mevcut projede önce `supabase_chat_summaries.sql` geçişini uygulayın. Eski `summary` ve `assistant_summary` sütunlarındaki bağlamı ve geçici çift özetleri taşır. Önceki sütunları kaldırmadan önce bu geçişi ve yeni backend dağıtımını tamamlayın. Yeni projelerde `supabase_schema.sql` doğrudan `model_summary` ve `user_summary` sütunlarını oluşturur.
 * **`messages`**: `chat_id`, `role` (user/assistant), `content`, `sequence`.
 * **`ai_request_logs`**: AI sağlayıcısı, model, harcanan tokenlar, istek süresi ve kota hata logları.
 * **`attachments`**: Mesaj ve sohbetle ilişkili görsel metadata bilgileri ile kalıcı `storage_path`.
