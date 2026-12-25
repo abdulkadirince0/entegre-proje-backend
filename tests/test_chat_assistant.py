@@ -59,29 +59,50 @@ def test_system_prompt():
 
 
 def test_summary_timeline():
-    from app.modules.chat.service import extend_user_summary
-    from app.modules.chat.schemas import ContactFormAction
+    from app.modules.chat.service import extend_user_summary, parse_user_summary, serialize_user_summary
+    from app.modules.chat.schemas import ContactFormAction, UserSummary
 
-    request = "- **Talep:** E-posta taslağı istendi."
     contact = ContactFormAction(
         company="Örnek", domain=None, email=None, subject="İade", body="Merhaba",
     )
-    timeline = extend_user_summary("", request, [contact], "Taslağınız hazır.")
-    assert timeline == f"## Süreç\n\n{request}\n- E-posta taslağı hazırlandı."
-    assert "gönderildi" not in timeline
-    sent = "- **E-posta:** E-postayı gönderdiğinizi belirttiniz."
-    continued = extend_user_summary(timeline, sent, [], "Bilgiyi aldım.")
-    assert continued == f"{timeline}\n{sent}"
-    assert extend_user_summary(continued, "", [], "Tamam.") == continued
-    assert extend_user_summary(continued, sent, [], "Tamam.") == continued
-    offer = extend_user_summary("", "", [], DRAFT_OFFERS["petition_draft"])
-    assert "onay istendi" in offer and "hazırlandı" not in offer
+    generated = {
+        "summary": "### Genel Değerlendirme\nAyıplı ürün nedeniyle bedel iadesi talebi inceleniyor.",
+        "process": (
+            "- Satıcıya e-posta taslağı oluşturuldu.\n"
+            "- İade önerildi.\n"
+            "- Kullanıcı yanıt vermedi.\n"
+            "- Tekrar soruldu.\n"
+            "- Bu cümle on iki kelimeden oldukça uzun olduğu için otomatik olarak kısaltılmalı ve tek satırda kalmalıdır."
+        ),
+    }
+    us = extend_user_summary("", generated, [contact], "Taslağınız hazır.")
+    assert isinstance(us, UserSummary)
+    assert us.summary.startswith("### Genel Değerlendirme\n")
+    assert us.process.startswith("### Süreç ve Çıktılar\n")
+    assert "önerildi" not in us.process.lower()
+    assert "yanıt vermedi" not in us.process.lower()
+    assert "tekrar soruldu" not in us.process.lower()
+    assert us.process.count("E-posta taslağı oluşturuldu") == 1
+    for line in us.process.splitlines()[1:]:
+        assert len(line.lstrip("- ").split()) <= 12
+
+    # Aynı kategori tekrar geldiğinde tekilleştirme
+    sent = {"summary": "", "process": "- Kullanıcıdan fatura bilgisi bekleniyor."}
+    continued = extend_user_summary(us, sent, [], "Bilgiyi aldım.")
+    assert continued.summary == us.summary
+    assert "- Kullanıcıdan fatura bilgisi bekleniyor." in continued.process
+    assert serialize_user_summary(continued).startswith("{")
+    assert parse_user_summary(serialize_user_summary(continued)) == continued
+
+    # Teklif aşamasında "onay istendi" sohbet günlüğü ifadesi eklenmez
+    offer = extend_user_summary("", {"summary": "", "process": ""}, [], DRAFT_OFFERS["petition_draft"])
+    assert "onay istendi" not in offer.process.lower()
 
     prior = "Kullanıcı ürün bedelini bildirdi."
     for raw in ("", "Düz metin", '{"response":"Yanıt","model_summary":null,"user_summary":{}}'):
         result = extract_and_parse_json(raw, default_model_summary=prior)
         assert result["model_summary"] == prior
-        assert result["user_summary"] == ""
+        assert result["user_summary"] == {"summary": "", "process": ""}
     broken = extract_and_parse_json('{"response":"Yanıt", "model_summary":"Gizli bilgi')
     assert "Gizli bilgi" not in broken["response"]
 
@@ -201,7 +222,7 @@ def test_json_extractor():
         assert bool(output["actions"]) == allowed
         if allowed:
             assert output["model_summary"] == "Ayrıntılı hafıza"
-            assert output["user_summary"] == "- Ürün bilgileri alındı."
+            assert output["user_summary"] == {"summary": "", "process": "- Ürün bilgileri alındı."}
         else:
             assert output["response"].endswith("?")
     company = contact["action"]
@@ -265,7 +286,7 @@ async def test_summary_provider_contracts():
     from app.modules.chat.providers.openrouter import OpenRouterProvider
 
     memory = "Fatura incelendi. E-posta taslağı hazırlandı. Gönderim teyidi bekleniyor."
-    event = "- **E-posta:** E-postayı gönderdiğinizi belirttiniz."
+    event = {"summary": "### Genel Değerlendirme\nİade süreci devam ediyor.", "process": "### Süreç ve Çıktılar\n- Satıcıya e-posta gönderildi."}
     answer = json.dumps({
         "response": "Satıcıdan yanıt aldınız mı?",
         "model_summary": "Kullanıcı gönderimi bildirdi, satıcı yanıtı soruldu.",
@@ -380,7 +401,8 @@ async def test_chat_message_endpoint():
     assert res.success is True
     assert res.actions == []
     assert len(res.response) > 0
-    assert res.user_summary.startswith("## Süreç")
+    assert res.user_summary.summary.startswith("### Genel Değerlendirme")
+    assert res.user_summary.process.startswith("### Süreç ve Çıktılar")
     assert res.metrics is not None
     assert res.metrics.status == "success"
     print("✓ test_chat_message_endpoint başarılı.")
@@ -410,7 +432,7 @@ async def test_supabase_automatic_sync():
         assert user_id == TEST_USER
         return {
             "id": chat_id, "summary": "Eski özet", "model_summary": "Ayrıntılı hafıza",
-            "user_summary": "- Ürün bilgileri istendi.",
+            "user_summary": json.dumps({"summary": "### Genel Değerlendirme\nEski durum.", "process": "### Süreç ve Çıktılar\n- Ürün bilgisi bekleniyor."}, ensure_ascii=False),
         }
 
     async def mock_save_messages(chat_id, messages):
@@ -433,8 +455,10 @@ async def test_supabase_automatic_sync():
          patch.object(SupabaseService, "log_ai_request", side_effect=mock_log_ai), \
          patch("app.modules.chat.service.director.execute_chat", new=AsyncMock()) as execute:
         execute.return_value = (
-            ProviderResult(response_text="Yanıt", model_summary="Özel bağlam", provider="gemini", model="test",
-                           user_summary="- Kargo hasarı bildirildi."),
+            ProviderResult(
+                response_text="Yanıt", model_summary="Özel bağlam", provider="gemini", model="test",
+                user_summary={"summary": "### Genel Değerlendirme\nHasarlı kargo teslimi inceleniyor.", "process": "- Kargo hasarı bildirildi."},
+            ),
             AIExecutionMetrics(provider="gemini", model="test", status="success", latency_ms=1),
         )
 
@@ -454,13 +478,16 @@ async def test_supabase_automatic_sync():
         assert saved_messages[0]["content"] == "Kargom hasarlı geldi"
         assert saved_messages[1]["role"] == "assistant"
         assert saved_messages[1]["type"] == "message"
-        # 2. Güncellenmiş summary Supabase'e yazıldı mı?
-        timeline = "- Ürün bilgileri istendi.\n- Kargo hasarı bildirildi."
-        assert updated_summaries["chat-uuid-123"] == ("Özel bağlam", timeline)
+        # 2. Güncellenmiş summary Supabase'e JSON metni olarak yazıldı mı?
+        from app.modules.chat.service import format_user_summary_markdown, serialize_user_summary
+        expected_us = res.user_summary
+        assert expected_us.summary == "### Genel Değerlendirme\nHasarlı kargo teslimi inceleniyor."
+        assert expected_us.process == "### Süreç ve Çıktılar\n- Ürün bilgisi bekleniyor.\n- Kargo hasarı bildirildi."
+        assert updated_summaries["chat-uuid-123"] == ("Özel bağlam", serialize_user_summary(expected_us))
         assert execute.await_args.kwargs["model_summary"] == "Ayrıntılı hafıza"
         assert "user_summary" not in execute.await_args.kwargs
         assert execute.await_args.kwargs["generate_title"] is False
-        assert res.model_dump()["summary"] == res.user_summary == timeline
+        assert res.model_dump()["summary"] == format_user_summary_markdown(expected_us)
         assert "Özel bağlam" not in res.model_dump_json()
         # 3. AI istek telemetrisi loglandı mı?
         assert len(logged_metrics) == 1
@@ -491,7 +518,10 @@ async def test_draft_confirmation_and_chronological_memory():
             response_text="Yanıt bekleniyor." if sent else "Taslak hazır.",
             provider="gemini", model="test",
             model_summary="Gönderim bildirildi." if sent else "Taslak hazırlandı.",
-            user_summary="- E-postayı gönderdiğinizi belirttiniz." if sent else "- E-posta taslağı istendi.",
+            user_summary={
+                "summary": "### Genel Değerlendirme\nİade talebi için e-posta gönderildi." if sent else "### Genel Değerlendirme\nİade talebi değerlendiriliyor.",
+                "process": "- E-posta satıcıya gönderildi." if sent else "- E-posta taslağı oluşturuldu.",
+            },
             actions=[] if sent else [form],
         ), metrics
 
@@ -507,16 +537,15 @@ async def test_draft_confirmation_and_chronological_memory():
                 ChatMessageRequest(chat_id=chat_id, message=message, summary="İstemciden eski metin"),
                 user_id=TEST_USER,
             )
-            assert response.user_summary == row["user_summary"]
+            assert response.user_summary.model_dump() == json.loads(row["user_summary"])
             assert row["model_summary"] not in response.model_dump_json()
             if message == "İade istiyorum.":
-                assert not response.actions and "onay istendi" in response.user_summary
+                assert not response.actions and "onay istendi" not in response.user_summary.process
             if message == "Evet, hazırla.":
-                assert response.actions == [form] and "gönderdiğinizi" not in response.user_summary
-    assert row["user_summary"].splitlines() == [
-        "## Süreç", "", "- E-posta taslağı hazırlamak için onay istendi.",
-        "- E-posta taslağı istendi.", "- E-posta taslağı hazırlandı.",
-        "- E-postayı gönderdiğinizi belirttiniz.",
+                assert response.actions == [form] and "gönderildi" not in response.user_summary.process
+    assert json.loads(row["user_summary"])["process"].splitlines() == [
+        "### Süreç ve Çıktılar",
+        "- E-posta satıcıya gönderildi.",
     ]
 
 

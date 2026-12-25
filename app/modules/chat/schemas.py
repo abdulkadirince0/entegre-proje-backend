@@ -245,12 +245,27 @@ MAX_CHAT_ACTIONS = 2
 ChatActions = Annotated[List[ChatAction], Field(max_length=MAX_CHAT_ACTIONS)]
 
 
+class UserSummary(BaseModel):
+    """Kullanıcıya gösterilecek iki bölümlü Markdown vaka ve süreç özeti."""
+    summary: str = Field(
+        "",
+        description="### Genel Değerlendirme başlığı altında vaka ve hukuki/pratik durum özeti (Markdown)",
+    )
+    process: str = Field(
+        "",
+        description="### Süreç ve Çıktılar başlığı altında tekilleştirilmiş somut adımlar ve çıktılar (Markdown)",
+    )
+
+
 class ChatMessageResponse(BaseModel):
     """Hakkım Var asistanının kullanıcıya yanıtı ve güncellenmiş hafıza."""
     success: bool = Field(True, description="İşlem başarılı mı?")
     response: str = Field(..., description="Kullanıcıya gösterilecek asistan yanıtı")
-    summary: str = Field(..., description="Eski istemciler için user_summary kopyası", json_schema_extra={"deprecated": True})
-    user_summary: str = Field("", description="Kullanıcıya gösterilecek Markdown zaman çizelgesi")
+    summary: str = Field(..., description="Eski istemciler için birleştirilmiş Markdown özeti", json_schema_extra={"deprecated": True})
+    user_summary: UserSummary = Field(
+        default_factory=UserSummary,
+        description="Kullanıcıya gösterilecek iki bölümlü Markdown özeti (summary + process)",
+    )
     actions: ChatActions = Field(
         description="Gösterim sırasına göre en fazla iki aksiyon. Aksiyon gerekmiyorsa boş liste.",
     )
@@ -352,8 +367,11 @@ class ChatItem(BaseModel):
     id: str
     user_id: Optional[str] = None
     title: str
-    summary: Optional[str] = Field("", description="Eski istemciler için user_summary kopyası", json_schema_extra={"deprecated": True})
-    user_summary: str = Field("", description="Kullanıcıya gösterilecek Markdown zaman çizelgesi")
+    summary: Optional[str] = Field("", description="Eski istemciler için birleştirilmiş Markdown özeti", json_schema_extra={"deprecated": True})
+    user_summary: UserSummary = Field(
+        default_factory=UserSummary,
+        description="Kullanıcıya gösterilecek iki bölümlü Markdown özeti (summary + process)",
+    )
     created_at: str
     updated_at: str
 

@@ -260,8 +260,8 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(row["model_summary"], "Özel bağlam")
         listing = self.client.get(f"{CHAT}/chats", headers={"Authorization": "Bearer owner"})
         item = listing.json()["chats"][0]
-        self.assertEqual(item["user_summary"], memory["user_summary"])
-        self.assertEqual(item["summary"], item["user_summary"])
+        self.assertEqual(item["user_summary"], {"summary": "", "process": memory["user_summary"]})
+        self.assertEqual(item["summary"], memory["user_summary"])
         self.assertNotIn("model_summary", item)
         self.assertNotIn("Özel bağlam", listing.text)
 
@@ -294,7 +294,7 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(chat["model_summary"], "Özel")
             self.assertEqual(chat["user_summary"], "- Bilgi alındı.")
             response = self.client.get(f"{CHAT}/chats", headers={"Authorization": "Bearer owner"})
-            self.assertEqual(response.json()["chats"][0]["user_summary"], "- Bilgi alındı.")
+            self.assertEqual(response.json()["chats"][0]["user_summary"], {"summary": "", "process": "- Bilgi alındı."})
             self.assertNotIn("Özel", response.text)
 
 

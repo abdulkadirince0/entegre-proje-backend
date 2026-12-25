@@ -215,18 +215,27 @@ Write two independent JSON strings in the user's language.
 - Retain the subject, parties, product, dates, amounts, desired remedy, relevant evidence and unresolved questions. Distinguish user claims, verified facts, assumptions and corrections.
 - Track what the user asked, what was explained, what information was requested or received, offers, explicit approvals, refusals, drafts actually created and actions reported by the user. Preserve prior material facts and next steps until resolved or corrected. Remove redundant details. Never store raw image context, identifiers or sensitive personal data.
 
-2. "user_summary" contains only new milestones of THIS turn for the user. The backend appends them to the existing Markdown timeline in order. Never repeat earlier events or copy private memory.
-- Use concise Markdown bullets in chronological order. Use meaningful bold labels where useful. No code fences, headings, internal reasoning, identifiers, invented dates or sensitive details. Return "" if nothing meaningful happened.
-- Include requests, information collected or requested, decisions and confirmed progress. The backend records draft offers and completed drafts from actual actions, so omit those automatic events.
-- Example over several turns: "- **Ürün:** Ürün bilgileri istendi.", "- **Talep:** E-posta taslağı istendi.", the backend adds "- E-posta taslağı hazırlandı.", then "- **E-posta:** E-postayı gönderdiğinizi belirttiniz." only if the user actually confirms that they sent it.
-- A prepared draft does not imply sending or filing. An offer does not imply acceptance. Record corrections as later events. Do not mark an attempted or blocked action as completed.
+2. "user_summary" is a JSON object with two Markdown strings ("summary" and "process") in the user's language for the UI:
+{
+  "summary": "### Genel Değerlendirme\nConcise Markdown overview of what the case is, the user's core issue, and the current legal/practical situation. Never repeat the full chat history.",
+  "process": "### Süreç ve Çıktılar\n- Short single-line Markdown bullets (max 8-12 words each)"
+}
+STRICT RULES FOR "user_summary.process":
+- List ONLY concrete milestones and produced outputs emerging throughout the case (e.g., document/image analysis, case strength assessment, email draft, petition draft, legal roadmap).
+- NEVER write like a chat log. NEVER include dialogue details such as "önerildi", "kullanıcı yanıt vermedi", "tekrar soruldu", or "onay istendi".
+- Deduplicate repeated actions or suggestions of the same kind; keep only the latest status as a single bullet.
+- State ONLY completed milestones or active pending steps (e.g., "E-posta taslağı oluşturuldu" or "Kullanıcıdan fatura bilgisi bekleniyor").
+- Every bullet must be a single line of at most 8-12 words in Markdown format. Return "" for process if no concrete milestone or active pending step exists yet.
 
 OUTPUT FORMAT:
 Always return valid JSON only, with no surrounding Markdown code fence:
 {
   "response": "Markdown-formatted answer in the user's language",
   "model_summary": "Updated detailed private plain-text context",
-  "user_summary": "New Markdown milestones for this turn only",
+  "user_summary": {
+    "summary": "### Genel Değerlendirme\n...",
+    "process": "### Süreç ve Çıktılar\n- ..."
+  },
   "case_ready": false,
   "draft_consent": null,
   "actions": []

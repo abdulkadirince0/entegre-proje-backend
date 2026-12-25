@@ -91,7 +91,7 @@ class ProviderResult(BaseModel):
     """Sağlayıcı çağrısından dönen normalize edilmiş sonuç."""
     response_text: str
     model_summary: str
-    user_summary: str = ""
+    user_summary: Dict[str, str] = Field(default_factory=lambda: {"summary": "", "process": ""})
     provider: str
     model: str
     input_tokens: Optional[int] = None
@@ -111,6 +111,23 @@ def petition_intro(response: str, body: str) -> str:
     return response or "Dilekçe taslağınız hazır."
 
 
+def _empty_user_summary() -> Dict[str, str]:
+    return {"summary": "", "process": ""}
+
+
+def _normalize_raw_user_summary(raw: Any) -> Dict[str, str]:
+    if isinstance(raw, dict):
+        summary_val = raw.get("summary")
+        process_val = raw.get("process")
+        return {
+            "summary": summary_val.strip() if isinstance(summary_val, str) else "",
+            "process": process_val.strip() if isinstance(process_val, str) else "",
+        }
+    if isinstance(raw, str):
+        return {"summary": "", "process": raw.strip()}
+    return _empty_user_summary()
+
+
 def extract_and_parse_json(
     text: str, default_model_summary: str = "", *, enforce_case_rules: bool = False,
 ) -> Dict[str, Any]:
@@ -119,7 +136,7 @@ def extract_and_parse_json(
     if not text:
         return {
             "response": "", "model_summary": default_model_summary,
-            "user_summary": "", "actions": [], "title": None,
+            "user_summary": _empty_user_summary(), "actions": [], "title": None,
         }
 
     def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -174,11 +191,13 @@ def extract_and_parse_json(
         title = " ".join(raw_title.split())[:50].strip() if isinstance(raw_title, str) else ""
         memory = data.get("model_summary") or data.get("assistant_summary") or data.get("summary")
         model_summary = memory.strip() if isinstance(memory, str) and memory.strip() else default_model_summary
-        events = data.get("user_summary")
-        user_summary = events.strip() if isinstance(events, str) else ""
+        user_summary = _normalize_raw_user_summary(data.get("user_summary"))
         if pending and response == pending:
             model_summary = f"{default_model_summary}\nBekleyen soru: {pending}".strip()
-            user_summary = "" if pending in DRAFT_OFFERS.values() else "- Ürün, sorun ve kanıt bilgileri istendi."
+            user_summary = {
+                "summary": user_summary["summary"],
+                "process": "" if pending in DRAFT_OFFERS.values() else "- Ürün, sorun ve kanıt bilgileri bekleniyor.",
+            }
         return {
             "response": response,
             "model_summary": model_summary,
@@ -218,7 +237,7 @@ def extract_and_parse_json(
     return {
         "response": cleaned,
         "model_summary": default_model_summary,
-        "user_summary": "",
+        "user_summary": _empty_user_summary(),
         "actions": [],
         "title": None,
     }

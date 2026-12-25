@@ -263,7 +263,10 @@ class AIDirector:
             res = ProviderResult(
                 response_text=mock_res,
                 model_summary=mock_summary,
-                user_summary="- Ürün ve işlem bilgileri istendi.",
+                user_summary={
+                    "summary": "### Genel Değerlendirme\nTüketici uyuşmazlığı ön değerlendirme aşamasında.",
+                    "process": "### Süreç ve Çıktılar\n- Ürün ve işlem bilgileri bekleniyor.",
+                },
                 provider="demo_mode",
                 model="tuketici-kanunu-v1",
                 input_tokens=len(message) // 4,
